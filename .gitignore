@@ -1,0 +1,69 @@
+# Dependencies
+/node_modules
+/.pnp
+.pnp.*
+
+# Next.js build outputs
+/.next/
+/out/
+/build
+/dist
+
+# Local development database (ephemeral/local dev only; never commit)
+/.data/
+
+# Testing & coverage
+/coverage
+
+# Secrets & Environment Variables (NEVER commit real keys or credentials)
+.env
+.env.*
+!.env.example
+*service-account*.json
+*credentials*.json
+*.local.md
+*.local.json
+*.pem
+*.key
+
+# Logs & OS artifacts
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+.DS_Store
+Thumbs.db
+
+# TypeScript & IDE
+*.tsbuildinfo
+next-env.d.ts
+.vercel
+.idea
+
+# Additional exclusions for the public development repository
+/backups/
+/env-backups/
+/.tmp/
+/tmp/
+/temp/
+/test-results/
+/playwright-report/
+/.vscode/
+/.aws/
+/.gcloud/
+/.firebase/
+.envrc
+.npmrc
+*.dump
+*.backup
+*.sql.gz
+*.sqlite
+*.sqlite3
+*.db
+*.log
+*.tsbuildinfo
+*.p12
+*.pfx
+*.crt.key
+*judge-access*
+*judge-credentials*

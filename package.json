@@ -1,0 +1,64 @@
+{
+  "name": "unitest",
+  "version": "2.0.0",
+  "private": true,
+  "description": "UniTest 2.0 — Gemini-powered adaptive assessment and personalized learning platform",
+  "scripts": {
+    "dev": "next dev",
+    "build": "next build",
+    "start": "next start -H 0.0.0.0",
+    "lint": "next lint",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "db:migrate": "node scripts/apply-schema.mjs"
+  },
+  "dependencies": {
+    "@google-cloud/firestore": "^7.11.0",
+    "@google/genai": "^1.0.0",
+    "@neondatabase/serverless": "^1.2.2",
+    "@types/katex": "^0.16.8",
+    "@types/nodemailer": "^8.0.2",
+    "@types/ws": "^8.18.2",
+    "@vercel/functions": "^3.12.1",
+    "clsx": "^2.1.1",
+    "firebase": "^13.4.0",
+    "firebase-admin": "^14.5.1",
+    "katex": "^0.19.1",
+    "lucide-react": "^0.487.0",
+    "motion": "^12.6.0",
+    "next": "^15.3.2",
+    "nodemailer": "^10.6.1",
+    "react": "^19.0.0",
+    "react-dom": "^19.0.0",
+    "react-markdown": "^10.1.0",
+    "recharts": "^2.15.1",
+    "rehype-katex": "^7.0.1",
+    "remark-gfm": "^4.0.1",
+    "remark-math": "^6.0.0",
+    "server-only": "^0.0.1",
+    "tailwind-merge": "^3.0.2",
+    "ws": "^8.23.0",
+    "zod": "4.6.7"
+  },
+  "devDependencies": {
+    "@types/node": "^22.13.0",
+    "@types/react": "^19.0.10",
+    "@types/react-dom": "^19.0.4",
+    "autoprefixer": "^10.4.20",
+    "eslint": "^9.21.0",
+    "eslint-config-next": "^15.3.2",
+    "postcss": "^8.5.23",
+    "tailwindcss": "^3.4.17",
+    "typescript": "^5.8.2",
+    "vitest": "^3.0.8"
+  },
+  "overrides": {
+    "cross-spawn": "^7.1.0",
+    "postcss": "$postcss",
+    "websocket-driver": "^0.8.2"
+  },
+  "engines": {
+    "node": "22.x"
+  }
+}
