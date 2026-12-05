@@ -1,6 +1,8 @@
 import { mkdtempSync, rmSync, rmdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { POST as adaptive } from "@/app/api/adaptive/next/route";
 import { POST as generate } from "@/app/api/assessments/generate/route";
@@ -8,21 +10,25 @@ import { POST as evaluate } from "@/app/api/assessments/evaluate/route";
 import { POST as preview } from "@/app/api/assessments/preview-student/route";
 import { POST as retake } from "@/app/api/assessments/retake/route";
 import { GET as workspace, PUT as updateWorkspace } from "@/app/api/workspace/route";
+import { McqResultAnswers } from "@/components/assessment/McqResultAnswers";
+import { PaperPrintView } from "@/components/assessment/PaperPrintView";
 import { GEMINI_CONFIG } from "@/config";
+import { createClassroomForTeacher, getAuthorizedClassroomAnalytics, joinClassroomWithCode, setClassroomConsent } from "@/lib/classrooms/service";
 import { flushDatabaseWritesForTests, getDatabaseAdapter, resetDatabaseAdapterCacheForTests } from "@/lib/db/adapter";
 import { validateEditedMcq } from "@/lib/evaluation/mcq";
+import { getMcqAnswerDisplay } from "@/lib/evaluation/mcq-display";
 import { evaluateObjectiveQuestion } from "@/lib/evaluation/objective";
 import { finalizeGeneratedMcq } from "@/lib/gemini/mcq";
 import { generateAssessmentWithGemini, regenerateSingleQuestionWithGemini } from "@/lib/gemini/question-generator";
 import { registerExtractedConcepts } from "@/lib/mastery/engine";
-import { AssessmentSchema, GenerationRequestSchema, type Assessment, type AssessmentResult, type Question } from "@/lib/schemas";
+import { AssessmentSchema, GenerationRequestSchema, UserProfileSchema, type Assessment, type AssessmentResult, type Question } from "@/lib/schemas";
 import { sealServerPayload, unsealServerPayload } from "@/lib/security";
 import { SYNTHETIC_PDF, SYNTHETIC_PNG } from "./upload-fixtures";
 
 const stubs = vi.hoisted(() => ({
   generateContent: vi.fn(),
   randomInt: vi.fn(() => 0),
-  user: { uid: "mcq-fixture-user", role: "student", shareProgressWithClassrooms: false },
+  user: { uid: "mcq-fixture-user", role: "student", emailVerified: true, shareProgressWithClassrooms: false },
   assessments: new Map<string, string>(),
   saveEvaluationResult: vi.fn(),
   updateAssessmentLifecycle: vi.fn(),
@@ -159,6 +165,12 @@ function grade(question: Question, responseText: string) {
   return evaluateObjectiveQuestion(question, { questionId: question.id, responseText });
 }
 
+function renderResultAnswer(result: AssessmentResult, index: number) {
+  const evaluation = result.evaluations[index]!;
+  const question = result.unlockedQuestions.find(item => item.id === evaluation.questionId)!;
+  return renderToStaticMarkup(createElement(McqResultAnswers, { question, evaluation }));
+}
+
 function expectRedacted(question: object) {
   for (const field of ["correctAnswer", "expectedAnswer", "explanation", "rubric"]) {
     expect(question).not.toHaveProperty(field);
@@ -273,6 +285,91 @@ describe("Generated MCQ finalization", () => {
 });
 
 describe("Mocked assessment workflows", () => {
+  it("binds classroom grading, retry, and retake to the original consent and ignores client overrides", async () => {
+    const directory = mkdtempSync(join(tmpdir(), "unitest-classroom-context-"));
+    const file = join(directory, "classroom-fixture.json");
+    vi.stubEnv("DB_PROVIDER", "local");
+    vi.stubEnv("UNITEST_LOCAL_DB_PATH", file);
+    vi.stubEnv("VERCEL", "");
+    vi.stubEnv("K_SERVICE", "");
+    try {
+      const db = getDatabaseAdapter();
+      const now = new Date().toISOString();
+      const teacher = UserProfileSchema.parse({ uid: "fixture-teacher", fullName: "Fixture Teacher", email: "teacher@example.invalid",
+        role: "teacher", emailVerified: true, createdAt: now, updatedAt: now });
+      const student = UserProfileSchema.parse({ ...stubs.user, fullName: "Fixture Student", email: "student@example.invalid",
+        createdAt: now, updatedAt: now });
+      await db.saveUser(teacher);
+      await db.saveUser(student);
+      const room = await createClassroomForTeacher(teacher, { name: "Fixture class", subject: "Science" });
+      const other = await createClassroomForTeacher(teacher, { name: "Other class", subject: "Science" });
+      const enrollment = await joinClassroomWithCode(student, { classroomId: room.id, enrollmentCode: room.enrollmentCode, confirmed: true });
+      const choice = { classroomId: room.id, enrollmentId: enrollment.id, expectedConsentId: null, granted: true, policyVersion: 1 };
+      expect((await generate(post({ ...baseRequest, classroomId: room.id }))).status).toBe(403);
+      expect((await generate(post({ ...baseRequest, classroomId: other.id, enrollmentId: enrollment.id }))).status).toBe(404);
+      expect(stubs.generateContent).not.toHaveBeenCalled();
+      const granted = await setClassroomConsent(student, choice);
+
+      mockAssessment();
+      const generated = await generate(post({ ...baseRequest, classroomId: room.id,
+        classroomContext: { classroomId: other.id, enrollmentId: "spoofed" }, sharedWithClassroom: false }));
+      expect(generated.status).toBe(200);
+      const { assessment } = await generated.json();
+      expect(assessment.classroomContext).toEqual({ classroomId: room.id, teacherId: teacher.uid,
+        enrollmentId: enrollment.id, consentId: granted.consent!.id });
+      expectRedacted(assessment.questions[0]);
+      const submitted = { assessmentId: assessment.id, sealedGradingVault: assessment.sealedGradingVault,
+        answers: [], classroomId: other.id, classroomContext: { classroomId: other.id }, sharedWithClassroom: false };
+      stubs.generateContent.mockResolvedValueOnce({ text: JSON.stringify(synthesis) });
+      const evaluated = await evaluate(post(submitted));
+      expect(evaluated.status).toBe(200);
+      const { result } = await evaluated.json();
+      expect(result.classroomContext).toEqual(assessment.classroomContext);
+      expect(result.sharedWithClassroom).toBe(true);
+      const { workspaceRepository: persisted } = await vi.importActual<typeof import("@/lib/storage/repository")>("@/lib/storage/repository");
+      await persisted.saveEvaluationResult(`user:${student.uid}`, AssessmentSchema.parse(JSON.parse(stubs.assessments.get(assessment.id)!)),
+        result, result.updatedMasteryProfile);
+      expect((await getAuthorizedClassroomAnalytics(teacher, room.id)).summary.totalSharedCompletions).toBe(1);
+      expect((await getAuthorizedClassroomAnalytics(teacher, other.id)).summary.totalSharedCompletions).toBe(0);
+
+      const withdrawn = await setClassroomConsent(student, { ...choice, granted: false, expectedConsentId: granted.consent!.id });
+      await setClassroomConsent(student, { ...choice, expectedConsentId: withdrawn.consent!.id });
+      const repeated = await retake(post({ ...submitted, enrollmentId: "replacement" }));
+      expect(repeated.status).toBe(200);
+      const { assessment: attempt } = await repeated.json();
+      expect(attempt.classroomContext).toEqual(assessment.classroomContext);
+      stubs.generateContent.mockResolvedValueOnce({ text: JSON.stringify(synthesis) });
+      const evaluatedRetake = await evaluate(post({ ...submitted, assessmentId: attempt.id, sealedGradingVault: attempt.sealedGradingVault }));
+      expect(evaluatedRetake.status).toBe(200);
+      const { result: retakeResult } = await evaluatedRetake.json();
+      expect(retakeResult.classroomContext).toEqual(assessment.classroomContext);
+      await persisted.saveEvaluationResult(`user:${student.uid}`, AssessmentSchema.parse(JSON.parse(stubs.assessments.get(attempt.id)!)),
+        retakeResult, retakeResult.updatedMasteryProfile);
+      stubs.assessments.delete(assessment.id);
+      stubs.generateContent.mockResolvedValueOnce({ text: JSON.stringify(synthesis) });
+      const retried = await evaluate(post({ ...submitted, sharedWithClassroom: true }));
+      expect(retried.status).toBe(200);
+      expect((await retried.json()).result.classroomContext).toEqual(assessment.classroomContext);
+      expect((await getAuthorizedClassroomAnalytics(teacher, room.id)).summary.totalSharedCompletions).toBe(0);
+
+      mockAssessment();
+      const privateGenerated = await generate(post({ ...baseRequest, sharedWithClassroom: true,
+        classroomContext: assessment.classroomContext }));
+      const { assessment: privateAttempt } = await privateGenerated.json();
+      expect(privateAttempt.classroomContext).toBeUndefined();
+      stubs.generateContent.mockResolvedValueOnce({ text: JSON.stringify(synthesis) });
+      const evaluatedPrivate = await evaluate(post({ ...submitted, assessmentId: privateAttempt.id, sealedGradingVault: privateAttempt.sealedGradingVault,
+        sharedWithClassroom: true }));
+      expect(evaluatedPrivate.status).toBe(200);
+      expect((await evaluatedPrivate.json()).result).toMatchObject({ sharedWithClassroom: false });
+    } finally {
+      await flushDatabaseWritesForTests();
+      resetDatabaseAdapterCacheForTests();
+      rmSync(file, { force: true });
+      rmdirSync(directory);
+    }
+  });
+
   it("rejects a foreign vault, mismatched assessment id, and student preview before grading", async () => {
     mockAssessment();
     const created = await generate(post(baseRequest));
@@ -407,6 +504,11 @@ describe("Mocked assessment workflows", () => {
     expect(result.evaluations[0].explanation).toBe(mcq.explanation);
     expect(result.unlockedQuestions).toEqual(saved.questions);
     expect(stubs.saveEvaluationResult).toHaveBeenCalledTimes(1);
+    expect(renderResultAnswer(result, 0)).toContain("D. Mercury");
+    expect(renderResultAnswer(result, 0)).toContain("Selected · Correct");
+    const reloadedResult = (await (await workspace()).json()).results[0];
+    expect(renderResultAnswer(reloadedResult, 1)).toBe(renderResultAnswer(result, 1));
+    expect(renderResultAnswer(reloadedResult, 1)).toContain("Selected · Incorrect");
 
     const repeated = await retake(post({ assessmentId: payload.id, sealedGradingVault: payload.sealedGradingVault }));
     expect(repeated.status).toBe(200);
@@ -417,6 +519,18 @@ describe("Mocked assessment workflows", () => {
     expect(newAttempt.questions).toEqual(payload.questions);
     expectRedacted(newAttempt.questions[0]);
     expect(stubs.randomInt).toHaveBeenCalledTimes(6);
+
+    stubs.generateContent.mockResolvedValueOnce({ text: JSON.stringify(synthesis) });
+    const retakeGraded = await evaluate(post({
+      assessmentId: newAttempt.id,
+      sealedGradingVault: newAttempt.sealedGradingVault,
+      answers: [{ questionId: first.id, responseText: "D" }],
+    }));
+    expect(retakeGraded.status).toBe(200);
+    const { result: retakeResult } = await retakeGraded.json();
+    expect(renderResultAnswer(retakeResult, 0)).toBe(renderResultAnswer(result, 0));
+    expect(renderResultAnswer(retakeResult, 1)).toContain("No answer submitted");
+    expect(renderResultAnswer(retakeResult, 1)).toContain("D. Mercury");
   });
 
   it("rejects mislabeled source files before generation or persistence", async () => {
@@ -561,6 +675,7 @@ describe("Mocked assessment workflows", () => {
     expect(question.id).toBe(mcq.id);
     expect(question.options).toEqual(["Venus", "Earth", "Mars", "Mercury"]);
     expect(question.correctAnswer).toBe("Mercury");
+    expect(getMcqAnswerDisplay(question.options, question.correctAnswer).label).toBe("D. Mercury");
     expect(stubs.generateContent.mock.calls[0]?.[0].contents[0].parts[0].text)
       .toContain("Academic Level: Grade 5");
     expect(stubs.generateContent.mock.calls[0]?.[0].contents[0].parts[0].text)
@@ -757,6 +872,7 @@ describe("Existing papers and manual edits", () => {
     expect(grade(original, "Venus").marksAwarded).toBe(1);
     expect(grade(original, "Mercury").marksAwarded).toBe(0);
     expect(grade(original, "B").marksAwarded).toBe(1);
+    expect(getMcqAnswerDisplay(original.options, key)).toEqual({ index: 1, label: "B. Venus" });
     expect(original.options).toEqual(mcq.options);
   });
 
@@ -775,6 +891,66 @@ describe("Existing papers and manual edits", () => {
     const original = { ...mcq, explanation: "Option A is correct." };
     const reordered = { ...original, options: ["Venus", "Mercury", "Earth", "Mars"] };
     expect(validateEditedMcq(original, reordered)).toHaveProperty("error");
+  });
+});
+
+describe("MCQ answer presentation", () => {
+  it("labels every saved option, with text and color for the selected and correct choices", () => {
+    const question = { ...mcq, options: ["A. Mars", "B. Venus", "C. Mercury", "D. Earth"], correctAnswer: "C" };
+    const html = renderToStaticMarkup(createElement(McqResultAnswers, { question, evaluation: grade(question, "Venus") }));
+    const rows = html.match(/<li\b.*?<\/li>/g) ?? [];
+    expect(rows).toHaveLength(4);
+    expect(rows.map(row => /<span[^>]*>([^<]+)/.exec(row)?.[1]))
+      .toEqual(["A. Mars", "B. Venus", "C. Mercury", "D. Earth"]);
+    expect(rows[1]).toContain("Selected · Incorrect");
+    expect(rows[1]).toContain("bg-rose-50");
+    expect(rows[2]).toContain(">Correct<");
+    expect(rows[2]).toContain("bg-emerald-50");
+  });
+
+  it("lists the correct option and leaves all choices unselected for a blank response", () => {
+    const html = renderToStaticMarkup(createElement(McqResultAnswers, { question: mcq, evaluation: grade(mcq, "  ") }));
+    expect(html).toContain("No answer submitted");
+    expect(html).toContain("A. Mercury");
+    expect(html).not.toMatch(/Selected|bg-rose-50/);
+  });
+
+  it("omits unverified letters for stale, ambiguous, and out-of-range keys", () => {
+    expect(getMcqAnswerDisplay(mcq.options, "B. Mercury")).toEqual({ index: -1, label: "Mercury (option unavailable)" });
+    expect(getMcqAnswerDisplay(["Mars", "mars"], "Mars")).toEqual({ index: -1, label: "Mars (option unavailable)" });
+    expect(getMcqAnswerDisplay(mcq.options, "E")).toEqual({ index: -1, label: "Option unavailable" });
+    expect(getMcqAnswerDisplay(undefined, "Mercury")).toEqual({ index: -1, label: "Mercury (option unavailable)" });
+    expect(getMcqAnswerDisplay(["Mars", "C", "Earth"], "C")).toEqual({ index: 1, label: "B. C" });
+  });
+
+  it("prints the current key after edits and excludes all grading metadata from question-only exports", async () => {
+    mockAssessment([{ ...mcq, correctAnswer: "A" }, shortAnswer]);
+    const { assessment } = await generateAssessmentWithGemini(GenerationRequestSchema.parse({
+      ...baseRequest, mode: "educator", questionTypes: ["mcq", "short_answer"],
+    }));
+    const [generated, written] = assessment.questions;
+    const renderPaper = (paper: Assessment, printMode: "paper" | "answer_key") =>
+      renderToStaticMarkup(createElement(PaperPrintView, { paper, printMode }));
+    expect(renderPaper(assessment, "answer_key")).toContain("Correct Choice:</strong> D. Mercury");
+
+    const original = { ...generated!, correctAnswer: "D" };
+    const edited = validateEditedMcq(original, { ...original, options: ["Earth", "Mercury", "Mars", "Venus"] });
+    if ("error" in edited) throw new Error(edited.error);
+    const updated = validateEditedMcq(edited.question, { ...edited.question, correctAnswer: "Mars" });
+    if ("error" in updated) throw new Error(updated.error);
+    const reordered = { ...assessment, questions: [edited.question, written!] };
+    expect(renderPaper(reordered, "answer_key")).toContain("Correct Choice:</strong> B. Mercury");
+
+    const saved = AssessmentSchema.parse(JSON.parse(JSON.stringify({ ...assessment, questions: [updated.question, written] })));
+    const key = renderPaper(saved, "answer_key");
+    expect(key).toContain("Correct Choice:</strong> C. Mars");
+    expect(key).toContain("Earth&#x27;s axial tilt changes");
+    const paper = renderPaper(saved, "paper");
+    expect(paper).toContain("C. Mars");
+    expect(paper).toContain("A. Earth");
+    for (const field of ["Correct Choice", "Expected Answer", "Explanation", "Rubric", mcq.expectedAnswer, shortAnswer.explanation]) {
+      expect(paper).not.toContain(field);
+    }
   });
 });
 

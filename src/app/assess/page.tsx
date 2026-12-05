@@ -41,6 +41,7 @@ import {
   OVERSIZED_REQUEST_MESSAGE,
   VERCEL_UPLOAD_LIMITS,
 } from "@/lib/assessments/upload-policy";
+import { mcqOptionLetter, mcqOptionText } from "@/lib/evaluation/mcq-display";
 import type { StudentAnswerInput, UploadedMedia } from "@/lib/schemas";
 import { cn, formatDuration } from "@/lib/utils";
 
@@ -758,9 +759,11 @@ export default function InteractiveAssessmentPage() {
                               : "border-slate-300 text-slate-500 dark:border-slate-600 dark:text-slate-400"
                           )}
                         >
-                          {String.fromCharCode(65 + idx)}
+                          {currentQuestion.type === "mcq" ? mcqOptionLetter(idx) : String.fromCharCode(65 + idx)}
                         </span>
-                        <span className="leading-relaxed">{opt}</span>
+                        <span className="min-w-0 break-words leading-relaxed">
+                          {currentQuestion.type === "mcq" ? mcqOptionText(opt, idx) : opt}
+                        </span>
                       </button>
                     );
                   })}

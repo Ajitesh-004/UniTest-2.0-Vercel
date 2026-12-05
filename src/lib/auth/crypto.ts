@@ -87,7 +87,7 @@ export function generateOpaqueToken(bytes = 24): string {
 export interface SignedSessionClaims {
   sid: string;
   uid: string;
-  provider: "server" | "firebase";
+  provider: "server";
   iat: number;
   exp: number;
 }
@@ -133,6 +133,7 @@ export function verifySessionCookieValue(
     if (
       !parsed?.sid ||
       !parsed?.uid ||
+      parsed.provider !== "server" ||
       typeof parsed.exp !== "number" ||
       Date.now() >= parsed.exp * 1000
     ) {

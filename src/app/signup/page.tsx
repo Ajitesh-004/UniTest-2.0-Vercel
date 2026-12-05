@@ -45,7 +45,6 @@ export default function SignupPage() {
   const [academicLevel, setAcademicLevel] = useState("");
   const [department, setDepartment] = useState("");
   const [specialization, setSpecialization] = useState("");
-  const [teacherApprovalCode, setTeacherApprovalCode] = useState("");
 
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -90,10 +89,6 @@ export default function SignupPage() {
         email: email.trim(),
         password,
         role,
-        teacherApprovalCode:
-          role === "teacher" && teacherApprovalCode.trim()
-            ? teacherApprovalCode.trim()
-            : undefined,
         institution: institution.trim() || undefined,
         academicLevel:
           role === "student" && academicLevel.trim()
@@ -443,27 +438,6 @@ export default function SignupPage() {
                     </div>
                   )}
 
-                  {role === "teacher" && (
-                    <div className="sm:col-span-2">
-                      <label
-                        htmlFor="signup-teacher-code"
-                        className="block text-[11px] font-medium text-slate-600 dark:text-slate-400"
-                      >
-                        Educator Approval Code{" "}
-                        <span className="text-slate-400">
-                          (Optional — can also be completed later in Account Profile)
-                        </span>
-                      </label>
-                      <input
-                        id="signup-teacher-code"
-                        type="password"
-                        autoComplete="off"
-                        value={teacherApprovalCode}
-                        onChange={(e) => setTeacherApprovalCode(e.target.value)}
-                        className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-1.5 font-mono text-xs text-slate-900 dark:border-slate-700 dark:bg-slate-950 dark:text-white"
-                      />
-                    </div>
-                  )}
                 </div>
               )}
             </div>

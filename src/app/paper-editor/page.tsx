@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useEffect, useState } from "react";
+import { flushSync } from "react-dom";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
@@ -18,10 +19,12 @@ import {
   ShieldCheck,
   Trash2,
 } from "lucide-react";
+import { PaperPrintView, type PaperPrintMode } from "@/components/assessment/PaperPrintView";
 import { AppShell } from "@/components/layout/AppShell";
 import { useToast } from "@/components/providers/ToastProvider";
 import { useWorkspace } from "@/components/providers/WorkspaceProvider";
-import { resolveMcqOptionIndex, validateEditedMcq } from "@/lib/evaluation/mcq";
+import { validateEditedMcq } from "@/lib/evaluation/mcq";
+import { formatMcqOption, getMcqAnswerDisplay } from "@/lib/evaluation/mcq-display";
 import {
   BloomBadge,
   Button,
@@ -55,7 +58,13 @@ export default function PaperEditorPage() {
   const [auditing, setAuditing] = useState(false);
   const [previewLoading, setPreviewLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [printMode, setPrintMode] = useState<"paper" | "answer_key">("paper");
+  const [printMode, setPrintMode] = useState<PaperPrintMode>("paper");
+
+  useEffect(() => {
+    const resetPrintMode = () => flushSync(() => setPrintMode("paper"));
+    window.addEventListener("afterprint", resetPrintMode);
+    return () => window.removeEventListener("afterprint", resetPrintMode);
+  }, []);
 
   // Restore any unsaved question edit draft when returning to Paper Editor (Issue 4)
   useEffect(() => {
@@ -278,11 +287,9 @@ export default function PaperEditorPage() {
     }
   };
 
-  const triggerExportPdf = (targetMode: "paper" | "answer_key") => {
-    setPrintMode(targetMode);
-    setTimeout(() => {
-      window.print();
-    }, 120);
+  const triggerExportPdf = (targetMode: PaperPrintMode) => {
+    flushSync(() => setPrintMode(targetMode));
+    window.print();
   };
 
   return (
@@ -493,6 +500,11 @@ export default function PaperEditorPage() {
           {currentPaper.questions.map((q, index) => {
             const isEditing = editingQuestionId === q.id && editDraft;
             const isRegenerating = regeneratingId === q.id;
+            const savedMcqAnswer = q.type === "mcq" ? getMcqAnswerDisplay(q.options, q.correctAnswer) : null;
+            const draftMcq = isEditing && editDraft.type === "mcq" ? validateEditedMcq(q, editDraft) : null;
+            const draftMcqAnswer = draftMcq && "question" in draftMcq
+              ? getMcqAnswerDisplay(draftMcq.question.options, draftMcq.question.correctAnswer)
+              : null;
 
             return (
               <Card key={q.id} className="p-5">
@@ -630,10 +642,12 @@ export default function PaperEditorPage() {
 
                     <div className="grid gap-3 sm:grid-cols-2">
                       <div>
-                        <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300">
+                        <label htmlFor={`correct-answer-${q.id}`} className="block text-xs font-semibold text-slate-700 dark:text-slate-300">
                           Correct Answer
                         </label>
                         <input
+                          id={`correct-answer-${q.id}`}
+                          aria-describedby={draftMcq ? `answer-preview-${q.id}` : undefined}
                           type="text"
                           value={editDraft.correctAnswer}
                           onChange={(e) =>
@@ -644,6 +658,11 @@ export default function PaperEditorPage() {
                           }
                           className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-sm dark:border-slate-700 dark:bg-slate-950"
                         />
+                        {draftMcq && (
+                          <p id={`answer-preview-${q.id}`} aria-live="polite" className="mt-1 break-words text-xs text-slate-700 dark:text-slate-300">
+                            {draftMcqAnswer ? `Answer key · ${draftMcqAnswer.label}` : "error" in draftMcq && draftMcq.error}
+                          </p>
+                        )}
                       </div>
                       <div>
                         <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300">
@@ -764,23 +783,25 @@ export default function PaperEditorPage() {
                     {q.options && q.options.length > 0 && (
                       <div className="mt-3 grid gap-2 sm:grid-cols-2">
                         {q.options.map((opt, oIdx) => {
-                          const isCorrect = q.type === "mcq"
-                            ? oIdx === resolveMcqOptionIndex(q.options, q.correctAnswer)
+                          const isCorrect = savedMcqAnswer
+                            ? oIdx === savedMcqAnswer.index
                             : opt.trim().toLowerCase() === q.correctAnswer.trim().toLowerCase();
                           return (
                             <div
                               key={oIdx}
                               className={cn(
-                                "rounded-lg border px-3 py-2 text-xs leading-relaxed",
+                                "min-w-0 break-words rounded-lg border px-3 py-2 text-xs leading-relaxed",
                                 isCorrect
                                   ? "border-emerald-300 bg-emerald-50/70 font-semibold text-emerald-900 dark:border-emerald-800 dark:bg-emerald-950/40 dark:text-emerald-200"
                                   : "border-slate-200 bg-slate-50/60 text-slate-700 dark:border-slate-800 dark:bg-slate-900/60 dark:text-slate-300"
                               )}
                             >
-                              <span className="mr-1.5 font-mono font-bold">
-                                {String.fromCharCode(65 + oIdx)}.
-                              </span>
-                              {opt}
+                              {savedMcqAnswer ? formatMcqOption(opt, oIdx) : (
+                                <>
+                                  <span className="mr-1.5 font-mono font-bold">{String.fromCharCode(65 + oIdx)}.</span>
+                                  {opt}
+                                </>
+                              )}
                             </div>
                           );
                         })}
@@ -795,8 +816,8 @@ export default function PaperEditorPage() {
                           {q.concept}
                         </span>{" "}
                         · Expected Key:{" "}
-                        <span className="text-emerald-700 dark:text-emerald-400">
-                          {q.correctAnswer}
+                        <span className="break-words text-emerald-700 dark:text-emerald-400">
+                          {savedMcqAnswer?.label ?? q.correctAnswer}
                         </span>
                       </div>
                       <p className="mt-1.5 leading-relaxed text-slate-600 dark:text-slate-400">
@@ -826,90 +847,7 @@ export default function PaperEditorPage() {
         </div>
       </div>
 
-      {/* Dedicated Print / PDF Export Layout */}
-      <div className="hidden print-only">
-        <div className="mb-6 border-b-2 border-slate-900 pb-4">
-          <div className="flex items-start justify-between">
-            <div>
-              <h1 className="text-xl font-bold uppercase">{currentPaper.title}</h1>
-              <p className="mt-1 text-sm">
-                Subject: <strong>{currentPaper.subject}</strong> | Level:{" "}
-                <strong>{currentPaper.academicLevel}</strong>
-              </p>
-            </div>
-            <div className="text-right font-mono text-sm">
-              <div>Maximum Marks: {currentPaper.totalMarks}</div>
-              <div>Duration: {currentPaper.durationMinutes} Minutes</div>
-              <div className="mt-1 font-bold uppercase">
-                {printMode === "paper"
-                  ? "QUESTION PAPER"
-                  : "OFFICIAL ANSWER KEY & MARKING RUBRIC"}
-              </div>
-            </div>
-          </div>
-          {printMode === "paper" && (
-            <p className="mt-3 text-xs italic">
-              Instructions: Attempt all questions. Marks are indicated against each question. Write
-              legible, structured responses for subjective items.
-            </p>
-          )}
-        </div>
-
-        <div className="space-y-5">
-          {currentPaper.questions.map((q, idx) => (
-            <div key={q.id} className="print-break-inside-avoid border-b border-slate-200 pb-4">
-              <div className="flex items-baseline justify-between">
-                <p className="text-sm font-semibold">
-                  Q{idx + 1}. {q.questionText}
-                </p>
-                <span className="ml-4 shrink-0 font-mono text-xs font-bold">
-                  [{q.maxMarks} {q.maxMarks === 1 ? "Mark" : "Marks"}]
-                </span>
-              </div>
-
-              {q.options && q.options.length > 0 && (
-                <div className="mt-2 grid grid-cols-2 gap-1.5 pl-4 text-xs">
-                  {q.options.map((opt, oIdx) => (
-                    <div key={oIdx}>
-                      ({String.fromCharCode(65 + oIdx)}) {opt}
-                    </div>
-                  ))}
-                </div>
-              )}
-
-              {printMode === "answer_key" && (
-                <div className="mt-2 space-y-1 rounded border border-slate-300 bg-slate-50 p-2 pl-4 text-xs">
-                  {q.type === "mcq" && (
-                    <div>
-                      <strong>Correct Choice:</strong>{" "}
-                      {q.options[resolveMcqOptionIndex(q.options, q.correctAnswer)] ?? q.correctAnswer}
-                    </div>
-                  )}
-                  <div>
-                    <strong>{q.type === "mcq" ? "Expected Answer:" : "Correct / Expected Answer:"}</strong>{" "}
-                    {q.expectedAnswer}
-                  </div>
-                  <div>
-                    <strong>Explanation:</strong> {q.explanation}
-                  </div>
-                  <div>
-                    <strong>Bloom&apos;s Level:</strong> {q.bloomLevel} |{" "}
-                    <strong>Concept:</strong> {q.concept}
-                  </div>
-                  {q.rubric.length > 0 && (
-                    <div>
-                      <strong>Rubric ({q.maxMarks}m):</strong>{" "}
-                      {q.rubric
-                        .map((r) => `[${r.maxPoints}m] ${r.criterion} (${r.description})`)
-                        .join("; ")}
-                    </div>
-                  )}
-                </div>
-              )}
-            </div>
-          ))}
-        </div>
-      </div>
+      <PaperPrintView paper={currentPaper} printMode={printMode} />
     </AppShell>
   );
 }

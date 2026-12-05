@@ -12,8 +12,6 @@ import {
   Mail,
   Save,
   School,
-  ShieldAlert,
-  ShieldCheck,
 } from "lucide-react";
 import { UniTestLogo } from "@/components/brand/UniTestLogo";
 import { AppShell } from "@/components/layout/AppShell";
@@ -38,7 +36,6 @@ export default function UserProfilePage() {
   const [academicLevel, setAcademicLevel] = useState("");
   const [department, setDepartment] = useState("");
   const [specialization, setSpecialization] = useState("");
-  const [shareProgress, setShareProgress] = useState(true);
   const [saving, setSaving] = useState(false);
   const [nameError, setNameError] = useState<string | null>(null);
 
@@ -52,11 +49,6 @@ export default function UserProfilePage() {
     null
   );
 
-  // Separate Educator authorization state
-  const [approvalCode, setApprovalCode] = useState("");
-  const [approvingTeacher, setApprovingTeacher] = useState(false);
-  const [approvalError, setApprovalError] = useState<string | null>(null);
-
   useEffect(() => {
     if (!user) return;
     setFullName(user.fullName);
@@ -64,7 +56,6 @@ export default function UserProfilePage() {
     setAcademicLevel(user.academicLevel || "");
     setDepartment(user.department || "");
     setSpecialization(user.specialization || "");
-    setShareProgress(user.shareProgressWithClassrooms);
   }, [user]);
 
   useEffect(() => {
@@ -129,7 +120,6 @@ export default function UserProfilePage() {
         academicLevel: academicLevel.trim(),
         department: department.trim(),
         specialization: specialization.trim(),
-        shareProgressWithClassrooms: shareProgress,
       });
       toast({
         title: "Profile saved",
@@ -222,42 +212,6 @@ export default function UserProfilePage() {
     }
   };
 
-  const handleApproveTeacher = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (approvingTeacher) return;
-    if (!approvalCode.trim()) {
-      setApprovalError("Enter your institutional educator approval code.");
-      return;
-    }
-    setApprovalError(null);
-    setApprovingTeacher(true);
-    try {
-      const res = await fetch("/api/auth/verify", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          action: "approve_teacher",
-          approvalCode: approvalCode.trim(),
-        }),
-      });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data?.error || "Educator approval failed.");
-      await refreshUser();
-      setApprovalCode("");
-      toast({
-        title: "Educator account authorized",
-        description: "Classroom creation and student analytics are now unlocked.",
-        variant: "success",
-      });
-    } catch (err) {
-      setApprovalError(
-        err instanceof Error ? err.message : "Invalid approval code."
-      );
-    } finally {
-      setApprovingTeacher(false);
-    }
-  };
-
   return (
     <AppShell
       title="Account Profile"
@@ -316,16 +270,6 @@ export default function UserProfilePage() {
                   </span>
                 )}
 
-                {user.role === "teacher" &&
-                  (user.teacherVerified ? (
-                    <span className="inline-flex items-center gap-1 rounded-md border border-teal-200 bg-teal-50 px-2.5 py-1 text-xs font-semibold text-teal-700 dark:border-teal-800 dark:bg-teal-950/60 dark:text-teal-300">
-                      <ShieldCheck className="h-3.5 w-3.5" /> Authorized Educator
-                    </span>
-                  ) : (
-                    <span className="inline-flex items-center gap-1 rounded-md border border-slate-200 bg-slate-100 px-2.5 py-1 text-xs font-semibold text-slate-700 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300">
-                      <ShieldAlert className="h-3.5 w-3.5" /> Educator Approval Pending
-                    </span>
-                  ))}
               </div>
             </div>
 
@@ -434,24 +378,6 @@ export default function UserProfilePage() {
                 </div>
               )}
 
-              {user.role === "student" && (
-                <label className="flex items-start gap-3 rounded-xl border border-slate-200 bg-slate-50/70 p-3.5 text-xs dark:border-slate-800 dark:bg-slate-900/60">
-                  <input
-                    type="checkbox"
-                    checked={shareProgress}
-                    onChange={(e) => setShareProgress(e.target.checked)}
-                    className="mt-0.5 h-4 w-4 rounded accent-indigo-600"
-                  />
-                  <div>
-                    <span className="font-semibold text-slate-900 dark:text-white">
-                      Share completed assessment scores & topic mastery with joined classrooms
-                    </span>
-                    <p className="mt-0.5 text-slate-600 dark:text-slate-400">
-                      Uncheck to keep new self-practice assessments private. Your AI Learning Tutor conversations are always private.
-                    </p>
-                  </div>
-                </label>
-              )}
 
               <Button type="submit" variant="primary" disabled={saving}>
                 {saving ? (
@@ -571,65 +497,6 @@ export default function UserProfilePage() {
                     <span>Confirm 6-Digit Code</span>
                   </Button>
                 </div>
-              </form>
-            </Card>
-          )}
-
-          {user.role === "teacher" && !user.teacherVerified && (
-            <Card className="border-teal-200 bg-teal-50/40 p-6 dark:border-teal-800/70 dark:bg-teal-950/20">
-              <div className="flex items-center gap-2">
-                <ShieldCheck className="h-4 w-4 text-teal-600 dark:text-teal-400" />
-                <h2 className="text-base font-bold text-slate-900 dark:text-white">
-                  Educator Classroom Authorization
-                </h2>
-              </div>
-              <p className="mt-1.5 text-xs leading-relaxed text-slate-600 dark:text-slate-300">
-                To protect student academic privacy, email verification alone does
-                not grant access to student records. Enter your institutional
-                educator approval code to unlock classroom creation and enrolled
-                student analytics.
-              </p>
-
-              {approvalError && (
-                <div
-                  role="alert"
-                  className="mt-3 flex items-start gap-2 rounded-lg border border-rose-200 bg-rose-50 p-2.5 text-xs text-rose-800 dark:border-rose-800 dark:bg-rose-950/50 dark:text-rose-200"
-                >
-                  <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
-                  <span>{approvalError}</span>
-                </div>
-              )}
-
-              <form onSubmit={handleApproveTeacher} noValidate className="mt-4 space-y-3">
-                <div>
-                  <label
-                    htmlFor="educator-approval-code"
-                    className="block text-xs font-semibold text-slate-700 dark:text-slate-300"
-                  >
-                    Institutional Approval Code
-                  </label>
-                  <input
-                    id="educator-approval-code"
-                    type="password"
-                    autoComplete="off"
-                    value={approvalCode}
-                    onChange={(e) => setApprovalCode(e.target.value)}
-                    className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3.5 py-2 font-mono text-sm text-slate-900 dark:border-slate-700 dark:bg-slate-950 dark:text-white"
-                  />
-                </div>
-                <Button
-                  type="submit"
-                  variant="teal"
-                  size="sm"
-                  disabled={approvingTeacher}
-                >
-                  {approvingTeacher ? (
-                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                  ) : (
-                    <ShieldCheck className="h-3.5 w-3.5" />
-                  )}
-                  <span>Authorize Educator Access</span>
-                </Button>
               </form>
             </Card>
           )}

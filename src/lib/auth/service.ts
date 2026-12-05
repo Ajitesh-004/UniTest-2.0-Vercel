@@ -11,8 +11,7 @@ import {
   verifyPasswordScrypt,
   verifySessionCookieValue,
 } from "@/lib/auth/crypto";
-import { getFirebaseAdminAuth } from "@/lib/auth/firebase-admin";
-import { getDatabaseAdapter, type StoredAuthSession } from "@/lib/db/adapter";
+import { getDatabaseAdapter, resolveDatabaseProvider, type StoredAuthSession } from "@/lib/db/adapter";
 import { PostgresUniqueViolationError } from "@/lib/db/postgres-adapter";
 import {
   isEmailDeliveryConfigured,
@@ -25,13 +24,13 @@ import type { AccountRole, UserProfile } from "@/lib/schemas";
 import { createId } from "@/lib/utils";
 
 /**
- * Unified Dual-Mode Authentication, Session & Server-Side RBAC Service.
+ * Server-side authentication, sessions and role-based access control.
  *
  * Security Guarantees:
  * - Roles (`student` | `teacher`), `emailVerified`, and `teacherVerified` are ALWAYS loaded from the
  *   server database—never trusted from browser payloads or cookies.
- * - Email ownership verification (`emailVerified`) and Educator authorization (`teacherVerified`)
- *   are strictly separated: verifying an email NEVER grants educator classroom access.
+ * - Email ownership verification (`emailVerified`) is required for classroom management.
+ * - Legacy educator approval fields are retained for compatibility.
  * - Verification codes, verification link tokens, and password reset tokens are stored ONLY as
  *   SHA-256 hashes, expire strictly, are single-use, enforce brute-force & resend cooldown limits,
  *   and are NEVER returned in API responses or logs.
@@ -67,9 +66,7 @@ export interface SignupInput {
   fullName: string;
   email: string;
   password?: string;
-  firebaseIdToken?: string;
   role: AccountRole;
-  teacherApprovalCode?: string;
   institution?: string;
   academicLevel?: string;
   department?: string;
@@ -110,35 +107,23 @@ export function clearAuthSessionCookie(headers: Headers): void {
   headers.append("Set-Cookie", buildCookieHeaderString("", 0));
 }
 
-async function issueServerSession(
-  uid: string,
-  provider: "server" | "firebase",
-  firebaseSessionCookie?: string
-): Promise<string> {
+async function issueServerSession(uid: string): Promise<string> {
   const db = getDatabaseAdapter();
   const sid = createId("sess");
   const nowSec = Math.floor(Date.now() / 1000);
   const expSec = nowSec + AUTH_CONFIG.sessionMaxAgeSeconds;
-  const cookie = signSessionCookieValue({ sid, uid, provider, iat: nowSec, exp: expSec });
+  const cookie = signSessionCookieValue({ sid, uid, provider: "server", iat: nowSec, exp: expSec });
 
   await db.saveSession({
     sid,
     uid,
-    provider,
-    firebaseSessionCookie,
+    provider: "server",
     createdAt: new Date(nowSec * 1000).toISOString(),
     expiresAt: new Date(expSec * 1000).toISOString(),
     revokedAt: null,
   });
 
   return cookie;
-}
-
-function checkTeacherApprovalMatch(candidateCode?: string): boolean {
-  const configured = AUTH_CONFIG.teacherApprovalCode;
-  const candidate = candidateCode?.trim();
-  if (!configured || !candidate) return false;
-  return timingSafeHexEquals(sha256Hex(candidate), sha256Hex(configured));
 }
 
 export async function registerUserAccount(
@@ -162,67 +147,6 @@ export async function registerUserAccount(
   }
 
   const now = new Date().toISOString();
-  const isTeacher = input.role === "teacher";
-  const teacherVerified = isTeacher
-    ? checkTeacherApprovalMatch(input.teacherApprovalCode)
-    : false;
-  const teacherVerificationStatus = isTeacher
-    ? teacherVerified
-      ? "verified"
-      : "pending"
-    : "not_applicable";
-
-  // Branch A: Firebase Authentication Provider
-  if (AUTH_CONFIG.provider === "firebase") {
-    if (!input.firebaseIdToken) {
-      throw new AuthError(
-        "Firebase ID token is required when AUTH_PROVIDER=firebase.",
-        400,
-        "MISSING_FIREBASE_TOKEN"
-      );
-    }
-    const adminAuth = await getFirebaseAdminAuth();
-    const decoded = await adminAuth.verifyIdToken(input.firebaseIdToken);
-    if (!decoded.uid || decoded.email?.toLowerCase() !== email) {
-      throw new AuthError("Firebase identity token mismatch.", 401, "INVALID_TOKEN");
-    }
-
-    const fbSessionCookie = await adminAuth.createSessionCookie(
-      input.firebaseIdToken,
-      { expiresIn: AUTH_CONFIG.sessionMaxAgeSeconds * 1000 }
-    );
-
-    const profile: UserProfile = {
-      uid: decoded.uid,
-      email,
-      fullName,
-      role: input.role,
-      emailVerified: Boolean(decoded.email_verified),
-      teacherVerified,
-      teacherVerificationStatus,
-      institution: input.institution?.trim() || "",
-      academicLevel: input.academicLevel?.trim() || "",
-      department: input.department?.trim() || "",
-      specialization: input.specialization?.trim() || "",
-      shareProgressWithClassrooms: true,
-      createdAt: now,
-      updatedAt: now,
-    };
-
-    await db.saveUser(profile);
-    const cookieVal = await issueServerSession(
-      profile.uid,
-      "firebase",
-      fbSessionCookie
-    );
-    return {
-      user: profile,
-      sessionCookieValue: cookieVal,
-      emailDeliveryConfigured: true,
-    };
-  }
-
-  // Branch B: Server Cryptographic Authentication Provider
   if (!input.password) {
     throw new AuthError("Password is required.", 400, "INVALID_PASSWORD");
   }
@@ -245,8 +169,8 @@ export async function registerUserAccount(
     fullName,
     role: input.role,
     emailVerified: false,
-    teacherVerified,
-    teacherVerificationStatus,
+    teacherVerified: false,
+    teacherVerificationStatus: "not_applicable",
     institution: input.institution?.trim() || "",
     academicLevel: input.academicLevel?.trim() || "",
     department: input.department?.trim() || "",
@@ -322,46 +246,10 @@ export async function registerUserAccount(
 export async function authenticateUserLogin(params: {
   email: string;
   password?: string;
-  firebaseIdToken?: string;
 }): Promise<AuthSessionResult> {
   const db = getDatabaseAdapter();
   const email = params.email.trim().toLowerCase();
 
-  if (AUTH_CONFIG.provider === "firebase") {
-    if (!params.firebaseIdToken) {
-      throw new AuthError(
-        "Firebase ID token is required to sign in.",
-        400,
-        "MISSING_FIREBASE_TOKEN"
-      );
-    }
-    const adminAuth = await getFirebaseAdminAuth();
-    const decoded = await adminAuth.verifyIdToken(params.firebaseIdToken);
-    const user = await db.getUserById(decoded.uid);
-    if (!user) {
-      throw new AuthError(
-        "No UniTest profile found for this account. Please complete signup first.",
-        404,
-        "PROFILE_NOT_FOUND"
-      );
-    }
-    if (decoded.email_verified && !user.emailVerified) {
-      user.emailVerified = true;
-      user.updatedAt = new Date().toISOString();
-      await db.saveUser(user);
-    }
-    const fbCookie = await adminAuth.createSessionCookie(params.firebaseIdToken, {
-      expiresIn: AUTH_CONFIG.sessionMaxAgeSeconds * 1000,
-    });
-    const cookieVal = await issueServerSession(user.uid, "firebase", fbCookie);
-    return {
-      user,
-      sessionCookieValue: cookieVal,
-      emailDeliveryConfigured: true,
-    };
-  }
-
-  // Server cryptographic auth
   const cred = await db.getCredentialByEmail(email);
   if (!cred || !params.password) {
     throw new AuthError(
@@ -388,7 +276,7 @@ export async function authenticateUserLogin(params: {
     throw new AuthError("Account record unavailable.", 404, "USER_NOT_FOUND");
   }
 
-  const cookieVal = await issueServerSession(user.uid, "server");
+  const cookieVal = await issueServerSession(user.uid);
   return {
     user,
     sessionCookieValue: cookieVal,
@@ -417,15 +305,6 @@ export async function resolveUserFromCookieValue(
       session.uid !== claims.uid || session.provider !== claims.provider) return null;
   if (new Date(session.expiresAt).getTime() <= Date.now()) return null;
 
-  if (session.provider === "firebase" && session.firebaseSessionCookie) {
-    try {
-      const adminAuth = await getFirebaseAdminAuth();
-      await adminAuth.verifySessionCookie(session.firebaseSessionCookie, true);
-    } catch {
-      return null;
-    }
-  }
-
   return { user, sid: claims.sid };
 }
 
@@ -433,6 +312,7 @@ export async function getAuthenticatedSession(): Promise<{
   user: UserProfile;
   sid: string;
 } | null> {
+  resolveDatabaseProvider();
   const cookieStore = await cookies();
   const val = cookieStore.get(AUTH_CONFIG.sessionCookieName)?.value;
   return resolveUserFromCookieValue(val);
@@ -477,12 +357,8 @@ export async function requireVerifiedUser(
 
 export async function requireVerifiedTeacher(): Promise<UserProfile> {
   const user = await requireAuthenticatedUser(["teacher"]);
-  if (!user.teacherVerified) {
-    throw new AuthError(
-      "Educator authorization is required before managing classrooms or viewing enrolled student records.",
-      403,
-      "TEACHER_VERIFICATION_REQUIRED"
-    );
+  if (!user.emailVerified) {
+    throw new AuthError("Verify your email to manage classrooms.", 403, "EMAIL_VERIFICATION_REQUIRED");
   }
   return user;
 }
@@ -503,7 +379,7 @@ export async function logoutCurrentSession(): Promise<void> {
  *
  * Security Separation:
  * This function ONLY marks `emailVerified = true`. For Teacher accounts, it NEVER grants
- * `teacherVerified = true`; educator classroom authorization requires separate institutional approval.
+ * Classroom authorization uses the verified email and the stored account role.
  */
 export async function verifyEmailOwnership(params: {
   uid?: string;
@@ -558,57 +434,6 @@ export async function verifyEmailOwnership(params: {
     400,
     "INVALID_VERIFICATION_CODE"
   );
-}
-
-/**
- * Authorizes a Teacher account using the configured institutional educator approval code.
- * Strictly separate from email ownership verification.
- */
-export async function approveTeacherAccount(params: {
-  uid: string;
-  approvalCode: string;
-}): Promise<UserProfile> {
-  const db = getDatabaseAdapter();
-  const user = await db.getUserById(params.uid);
-  if (!user) {
-    throw new AuthError("User account not found.", 404, "USER_NOT_FOUND");
-  }
-  if (user.role !== "teacher") {
-    throw new AuthError(
-      "Educator authorization applies only to Teacher accounts.",
-      403,
-      "FORBIDDEN_ROLE"
-    );
-  }
-  if (user.teacherVerified) {
-    return user;
-  }
-
-  if (!AUTH_CONFIG.teacherApprovalCode) {
-    throw new AuthError(
-      "Institutional educator approval code is not configured on this server. Contact your administrator.",
-      403,
-      "APPROVAL_NOT_CONFIGURED"
-    );
-  }
-
-  if (!checkTeacherApprovalMatch(params.approvalCode)) {
-    throw new AuthError(
-      "Invalid institutional educator approval code.",
-      403,
-      "INVALID_APPROVAL_CODE"
-    );
-  }
-
-  const updated: UserProfile = {
-    ...user,
-    teacherVerified: true,
-    teacherVerificationStatus: "verified",
-    updatedAt: new Date().toISOString(),
-  };
-
-  await db.saveUser(updated);
-  return updated;
 }
 
 export async function resendVerificationEmail(uid: string): Promise<{

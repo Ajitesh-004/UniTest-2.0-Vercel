@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { z, ZodError } from "zod";
-import { AUTH_CONFIG, RATE_LIMIT_CONFIG } from "@/config";
+import { RATE_LIMIT_CONFIG } from "@/config";
 import {
   attachAuthSessionCookie,
   AuthError,
@@ -22,10 +22,8 @@ export const runtime = "nodejs";
 const SignupBodySchema = z.object({
   fullName: z.string().min(2).max(120),
   email: z.string().email().max(180),
-  password: z.string().min(8).max(128).optional(),
-  firebaseIdToken: z.string().optional(),
+  password: z.string().min(8).max(128),
   role: AccountRoleSchema,
-  teacherApprovalCode: z.string().max(100).optional(),
   institution: z.string().max(160).optional(),
   academicLevel: z.string().max(100).optional(),
   department: z.string().max(120).optional(),
@@ -64,7 +62,6 @@ export async function POST(request: Request) {
     return NextResponse.json(
       {
         user,
-        authProvider: AUTH_CONFIG.provider,
         emailDeliveryConfigured,
         emailSent: Boolean(emailSent),
       },

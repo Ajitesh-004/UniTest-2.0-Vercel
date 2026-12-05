@@ -167,10 +167,19 @@ export const QualityAuditReportSchema = z.object({
 });
 export type QualityAuditReport = z.infer<typeof QualityAuditReportSchema>;
 
+export const ClassroomAssessmentContextSchema = z.object({
+  classroomId: z.string().min(1),
+  teacherId: z.string().min(1),
+  enrollmentId: z.string().min(1),
+  consentId: z.string().min(1),
+});
+export type ClassroomAssessmentContext = z.infer<typeof ClassroomAssessmentContextSchema>;
+
 export const AssessmentSchema = z.object({
   id: z.string().min(1),
   ownerUserId: z.string().optional().nullable(),
   classroomId: z.string().optional().nullable(),
+  classroomContext: ClassroomAssessmentContextSchema.optional(),
   sharedWithClassroom: z.boolean().optional().default(false),
   title: z.string().min(1),
   subject: z.string().min(1),
@@ -271,7 +280,7 @@ export const GenerationRequestSchema = AssessmentGenerationMetadataSchema.extend
   parentAssessmentId: z.string().optional(),
   adaptiveTargets: z.array(AdaptiveTargetConceptSchema).optional(),
   avoidQuestionTexts: z.array(z.string()).optional(),
-  classroomId: z.string().optional(),
+  classroomId: z.string().regex(/^[a-zA-Z0-9_-]{1,100}$/).optional(),
   sharedWithClassroom: z.boolean().optional().default(false),
 }).refine(({ questionCount, questionTypes }) => questionCount >= questionTypes.length, {
   path: ["questionCount"],
@@ -357,6 +366,7 @@ export type ConceptMasteryRecord = z.infer<typeof ConceptMasteryRecordSchema>;
 export const AssessmentResultSchema = z.object({
   id: z.string().min(1),
   ownerUserId: z.string().optional().nullable(),
+  classroomContext: ClassroomAssessmentContextSchema.optional(),
   sharedWithClassroom: z.boolean().optional().default(false),
   isPreview: z.boolean().optional().default(false),
   attemptNumber: z.number().int().min(1).default(1),
@@ -493,6 +503,14 @@ export const ClassroomSchema = z.object({
 });
 export type Classroom = z.infer<typeof ClassroomSchema>;
 
+export const ClassroomConsentSchema = z.object({
+  id: z.string().min(1),
+  granted: z.boolean(),
+  recordedAt: z.iso.datetime(),
+  policyVersion: z.number().int().positive(),
+});
+export type ClassroomConsent = z.infer<typeof ClassroomConsentSchema>;
+
 export const EnrollmentSchema = z.object({
   id: z.string().min(1),
   classroomId: z.string().min(1),
@@ -504,6 +522,7 @@ export const EnrollmentSchema = z.object({
   studentName: z.string(),
   studentEmail: z.string().email(),
   shareAssessments: z.boolean().default(true),
+  consent: ClassroomConsentSchema.optional(),
   joinedAt: z.string(),
 });
 export type Enrollment = z.infer<typeof EnrollmentSchema>;

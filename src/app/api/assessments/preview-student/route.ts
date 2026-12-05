@@ -41,6 +41,9 @@ export async function POST(request: Request) {
     const previewSession: Assessment = {
       ...paper,
       ownerUserId: user.uid,
+      classroomId: null,
+      classroomContext: undefined,
+      sharedWithClassroom: false,
       id: createId("preview"),
       title: `[Student Preview] ${paper.title}`,
       mode: "student",

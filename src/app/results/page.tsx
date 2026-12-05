@@ -23,6 +23,7 @@ import {
   TrendingUp,
   XCircle,
 } from "lucide-react";
+import { McqResultAnswers } from "@/components/assessment/McqResultAnswers";
 import { AppShell } from "@/components/layout/AppShell";
 import { useToast } from "@/components/providers/ToastProvider";
 import { useWorkspace } from "@/components/providers/WorkspaceProvider";
@@ -649,31 +650,35 @@ function ResultsViewContent() {
                 {fullQ?.questionText}
               </p>
 
-              <div className="mt-4 grid gap-3 sm:grid-cols-2">
-                <div className="rounded-lg border border-slate-200 bg-slate-50 p-3 text-xs dark:border-slate-800 dark:bg-slate-950/60">
-                  <span className="font-semibold text-slate-500 dark:text-slate-400">
-                    Your Answer:
-                  </span>
-                  <p className="mt-1 leading-relaxed text-slate-900 dark:text-slate-200">
-                    {ev.studentResponse || "(No answer submitted)"}
-                  </p>
-                  {ev.handwrittenTranscription && (
-                    <p className="mt-1.5 border-t border-slate-200 pt-1.5 text-[11px] text-teal-700 dark:border-slate-800 dark:text-teal-300">
-                      <strong>Handwritten / Diagram Readout:</strong>{" "}
-                      {ev.handwrittenTranscription}
+              {fullQ?.type === "mcq" ? (
+                <McqResultAnswers question={fullQ} evaluation={ev} />
+              ) : (
+                <div className="mt-4 grid gap-3 sm:grid-cols-2">
+                  <div className="rounded-lg border border-slate-200 bg-slate-50 p-3 text-xs dark:border-slate-800 dark:bg-slate-950/60">
+                    <span className="font-semibold text-slate-500 dark:text-slate-400">
+                      Your Answer:
+                    </span>
+                    <p className="mt-1 leading-relaxed text-slate-900 dark:text-slate-200">
+                      {ev.studentResponse || "(No answer submitted)"}
                     </p>
-                  )}
-                </div>
+                    {ev.handwrittenTranscription && (
+                      <p className="mt-1.5 border-t border-slate-200 pt-1.5 text-[11px] text-teal-700 dark:border-slate-800 dark:text-teal-300">
+                        <strong>Handwritten / Diagram Readout:</strong>{" "}
+                        {ev.handwrittenTranscription}
+                      </p>
+                    )}
+                  </div>
 
-                <div className="rounded-lg border border-emerald-200/80 bg-emerald-50/50 p-3 text-xs dark:border-emerald-900/60 dark:bg-emerald-950/30">
-                  <span className="font-semibold text-emerald-800 dark:text-emerald-300">
-                    Model Answer:
-                  </span>
-                  <p className="mt-1 leading-relaxed text-slate-800 dark:text-slate-200">
-                    {fullQ?.expectedAnswer ?? fullQ?.correctAnswer}
-                  </p>
+                  <div className="rounded-lg border border-emerald-200/80 bg-emerald-50/50 p-3 text-xs dark:border-emerald-900/60 dark:bg-emerald-950/30">
+                    <span className="font-semibold text-emerald-800 dark:text-emerald-300">
+                      Model Answer:
+                    </span>
+                    <p className="mt-1 leading-relaxed text-slate-800 dark:text-slate-200">
+                      {fullQ?.expectedAnswer ?? fullQ?.correctAnswer}
+                    </p>
+                  </div>
                 </div>
-              </div>
+              )}
 
               <div className="mt-3 space-y-2 rounded-lg border border-slate-200/80 bg-white p-3.5 text-xs leading-relaxed dark:border-slate-800 dark:bg-slate-900/60">
                 <p className="text-slate-700 dark:text-slate-200">

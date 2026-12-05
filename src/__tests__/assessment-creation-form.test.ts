@@ -9,6 +9,7 @@ import {
 } from "@/lib/schemas";
 
 const viewer = vi.hoisted(() => ({ role: "student", emailVerified: true }));
+const classroomFixtures = vi.hoisted(() => ({ enrollments: [] as unknown[] }));
 
 vi.mock("next/navigation", () => ({
   useRouter: () => ({ push: vi.fn(), replace: vi.fn() }),
@@ -24,7 +25,7 @@ vi.mock("@/components/providers/ToastProvider", () => ({
   useToast: () => ({ toast: vi.fn() }),
 }));
 vi.mock("@/components/providers/WorkspaceProvider", () => ({
-  useWorkspace: () => ({ saveGeneratedAssessment: vi.fn() }),
+  useWorkspace: () => ({ saveGeneratedAssessment: vi.fn(), studentEnrollments: classroomFixtures.enrollments }),
 }));
 
 describe("New assessment creation", () => {
@@ -45,6 +46,23 @@ describe("New assessment creation", () => {
     expect(html).toContain("Select at least one question type.");
     expect(html.match(/aria-pressed="false"/g)).toHaveLength(5);
     expect(html).not.toContain('aria-pressed="true"');
+  });
+
+  it("defaults to private practice and only offers classrooms with current consent", () => {
+    viewer.role = "student";
+    classroomFixtures.enrollments = [
+      { id: "one", classroomId: "cls_allowed", classroomName: "Allowed Class", teacherName: "Instructor", consent: { granted: true, policyVersion: 1 } },
+      { id: "two", classroomId: "cls_legacy", classroomName: "Legacy Class", shareAssessments: true },
+      { id: "three", classroomId: "cls_withdrawn", classroomName: "Withdrawn Class", consent: { granted: false, policyVersion: 1 } },
+    ];
+    try {
+      const html = renderToStaticMarkup(createElement(CreateAssessmentPage));
+      expect(html).toMatch(/<option(?=[^>]*value="")(?=[^>]*selected)[^>]*>Only me/);
+      expect(html).toContain("Allowed Class");
+      expect(html).not.toMatch(/Legacy Class|Withdrawn Class/);
+    } finally {
+      classroomFixtures.enrollments = [];
+    }
   });
 
   it.each([

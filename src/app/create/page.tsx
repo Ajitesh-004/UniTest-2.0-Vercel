@@ -1,6 +1,7 @@
 "use client";
 
 import React, { Suspense, useEffect, useState } from "react";
+import { CLASSROOM_CONSENT_POLICY_VERSION } from "@/lib/classrooms/consent";
 import { useRouter, useSearchParams } from "next/navigation";
 import {
   AlertCircle,
@@ -93,7 +94,11 @@ function CreateStudioContent({ onReset }: { onReset: () => void }) {
   const searchParams = useSearchParams();
   const { toast } = useToast();
   const { user, authLoading } = useAuth();
-  const { health, saveGeneratedAssessment } = useWorkspace();
+  const { health, saveGeneratedAssessment, studentEnrollments } = useWorkspace();
+  const shareableClassrooms = studentEnrollments.filter(({ consent }) =>
+    consent?.granted === true && consent.policyVersion === CLASSROOM_CONSENT_POLICY_VERSION
+  );
+  const [classroomId, setClassroomId] = useState("");
   const uploadLimits = health?.uploadLimits ?? VERCEL_UPLOAD_LIMITS;
 
   const mode: "student" | "educator" =
@@ -251,6 +256,7 @@ function CreateStudioContent({ onReset }: { onReset: () => void }) {
     try {
       const payload = {
         mode,
+        classroomId: mode === "student" && classroomId ? classroomId : undefined,
         examTitle: examTitle.trim() || undefined,
         ...metadata.data,
         topic: inputTab === "topic" || topic.trim() ? topic.trim() : undefined,
@@ -442,6 +448,28 @@ function CreateStudioContent({ onReset }: { onReset: () => void }) {
         >
           {/* Left Column: Learning Material Input */}
           <div className="space-y-6 lg:col-span-7">
+            {mode === "student" && (shareableClassrooms.length > 0 || classroomId) && (
+              <Card className="p-6">
+                <label htmlFor="assessment-classroom" className="block text-sm font-semibold">Who can see your results?</label>
+                <select
+                  id="assessment-classroom"
+                  value={classroomId}
+                  onChange={(event) => setClassroomId(event.target.value)}
+                  className="mt-2 w-full rounded-lg border border-slate-300 bg-white p-2 text-sm dark:border-slate-700 dark:bg-slate-950"
+                >
+                  <option value="">Only me · Private practice</option>
+                  {classroomId && !shareableClassrooms.some(room => room.classroomId === classroomId) && (
+                    <option value={classroomId}>Classroom sharing unavailable</option>
+                  )}
+                  {shareableClassrooms.map(room => (
+                    <option key={room.id} value={room.classroomId}>{room.classroomName} · {room.teacherName}</option>
+                  ))}
+                </select>
+                <p className="mt-2 text-xs text-slate-600 dark:text-slate-400">
+                  Choosing a classroom shares the assessment title, completion date and score with its teacher under your current consent.
+                </p>
+              </Card>
+            )}
             <Card className="p-6">
               <h2 className="text-base font-semibold text-slate-900 dark:text-white">
                 1. Study Material Source

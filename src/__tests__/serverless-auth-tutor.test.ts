@@ -3,11 +3,12 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { POST as forgotPassword } from "@/app/api/auth/forgot-password/route";
+import { GET as authStatus } from "@/app/api/auth/me/route";
 import { POST as resetPassword } from "@/app/api/auth/reset-password/route";
 import { POST as tutorStream } from "@/app/api/tutor/stream/route";
 import { getApplicationOrigin } from "@/lib/app-origin";
 import { attachAuthSessionCookie, clearAuthSessionCookie, registerUserAccount, resolveUserFromCookieValue } from "@/lib/auth/service";
-import { sha256Hex } from "@/lib/auth/crypto";
+import { sha256Hex, signSessionCookieValue, verifySessionCookieValue, type SignedSessionClaims } from "@/lib/auth/crypto";
 import { flushDatabaseWritesForTests, getDatabaseAdapter, resetDatabaseAdapterCacheForTests } from "@/lib/db/adapter";
 import { sendAccountVerificationEmail, sendPasswordResetEmailMessage } from "@/lib/email/service";
 import { verifyCsrfOrigin } from "@/lib/security";
@@ -74,6 +75,31 @@ function post(path: string, body: object, headers: HeadersInit = {}) {
 }
 
 describe("Trusted origins and portable sessions (disposable local fixture)", () => {
+  it.each([
+    [{ DB_PROVIDER: "firestore" }, /Firestore storage has been retired/],
+    [{ FIRESTORE_ENABLED: "true", DB_PROVIDER: "postgres" }, /Firestore storage has been retired/],
+    [{ DB_PROVIDER: "legacy" }, /DB_PROVIDER must be postgres/],
+    [{ AUTH_PROVIDER: "firebase" }, /AUTH_PROVIDER must be server/],
+    [{ AUTH_PROVIDER: "", NEXT_PUBLIC_FIREBASE_API_KEY: "synthetic-retired-browser-config" }, /Legacy Firebase Auth configuration/],
+  ] as const)("rejects an invalid provider configuration before accessing data (%#)", async (env, message) => {
+    for (const [key, value] of Object.entries(env)) vi.stubEnv(key, value);
+    expect(() => getDatabaseAdapter()).toThrow(message);
+    const response = await authStatus();
+    expect(response.status).toBe(503);
+    expect((await response.json()).error).toMatch(message);
+    expect(external.sendMail).not.toHaveBeenCalled();
+  });
+
+  it("rejects a correctly signed session for a retired provider while preserving server sessions", async () => {
+    const { sessionCookieValue } = await registerUserAccount({
+      email: MAIL, fullName: "Synthetic Learner", password: "FixturePassword123", role: "student",
+    });
+    const current = verifySessionCookieValue(sessionCookieValue)!;
+    const retired = signSessionCookieValue({ ...current, provider: "firebase" } as unknown as SignedSessionClaims);
+    await expect(resolveUserFromCookieValue(retired)).resolves.toBeNull();
+    await expect(resolveUserFromCookieValue(sessionCookieValue)).resolves.toMatchObject({ sid: current.sid });
+  });
+
   it("recognizes the same cookie after a new adapter instance and honors revocation", async () => {
     const { sessionCookieValue, user } = await registerUserAccount({
       email: MAIL, fullName: "Synthetic Learner", password: "FixturePassword123", role: "student",

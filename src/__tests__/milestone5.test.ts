@@ -12,6 +12,11 @@ import { POST as changePasswordPost } from "@/app/api/auth/change-password/route
 import { POST as logoutPost } from "@/app/api/auth/logout/route";
 import { GET as meGet } from "@/app/api/auth/me/route";
 import { POST as resetPasswordPost } from "@/app/api/auth/reset-password/route";
+import { GET as listClassrooms, POST as createClassroom } from "@/app/api/classrooms/route";
+import { GET as classroomAnalytics } from "@/app/api/classrooms/[id]/route";
+import { POST as joinClassroom } from "@/app/api/classrooms/join/route";
+import { POST as changeConsent } from "@/app/api/classrooms/consent/route";
+import { POST as leaveClassroom } from "@/app/api/classrooms/leave/route";
 import { POST as tutorChatPost } from "@/app/api/tutor/chat/route";
 import { POST as tutorStreamPost } from "@/app/api/tutor/stream/route";
 import { DELETE as workspaceDelete, GET as workspaceGet } from "@/app/api/workspace/route";
@@ -75,7 +80,6 @@ beforeEach(() => {
   process.env.DB_PROVIDER = "local";
   process.env.UNITEST_LOCAL_DB_PATH = testDbFile;
   process.env.SESSION_SECRET = "unitest_m5_test_secret_32_bytes_minimum_key_88";
-  process.env.TEACHER_APPROVAL_CODE = "M5-INST-FACULTY-2026";
   process.env.APP_BASE_URL = "http://localhost:3000";
   delete process.env.VERCEL;
   delete process.env.VERCEL_ENV;
@@ -536,15 +540,71 @@ describe("Milestone 5 — Public Gemini API Protection, CSRF, Spoof-Resistant Ra
 });
 
 describe("Milestone 5 — Scoped Workspace Deletion (DELETE /api/workspace) & Tutor Stream Fallback", () => {
+  it("validates classroom APIs against the active verified session, enrollment, and explicit confirmation", async () => {
+    const db = getDatabaseAdapter();
+    const teacher = await registerUserAccount({ fullName: "Fixture Instructor", email: "teacher@example.invalid", password: "FixtureTeacher123", role: "teacher" });
+    const student = await registerUserAccount({ fullName: "Fixture Student", email: "student@example.invalid", password: "FixtureStudent123", role: "student" });
+    const other = await registerUserAccount({ fullName: "Other Instructor", email: "other@example.invalid", password: "FixtureOther123", role: "teacher" });
+    const request = (body: unknown) => new Request("http://localhost:3000/api/classrooms", {
+      method: "POST", headers: { "Content-Type": "application/json", Origin: "http://localhost:3000" }, body: JSON.stringify(body),
+    });
+    const details = { name: "Fixture Classroom", subject: "Science" };
+    mockedCookieHeaderValue = teacher.sessionCookieValue;
+    expect((await listClassrooms()).status).toBe(403);
+    expect((await createClassroom(request(details))).status).toBe(403);
+    await db.saveUser({ ...teacher.user, emailVerified: true });
+    const created = await createClassroom(request(details));
+    expect(created.status).toBe(201);
+    const { classroom } = await created.json();
+    const analytics = () => classroomAnalytics(new Request("http://localhost:3000/api/classrooms"), { params: Promise.resolve({ id: classroom.id }) });
+    expect((await (await analytics()).json()).students).toEqual([]);
+
+    await db.saveUser({ ...other.user, emailVerified: true, teacherVerified: true });
+    mockedCookieHeaderValue = other.sessionCookieValue;
+    expect((await analytics()).status).toBe(403);
+    expect((await (await listClassrooms()).json()).classrooms).toEqual([]);
+    expect((await joinClassroom(request({ action: "review", enrollmentCode: classroom.enrollmentCode }))).status).toBe(403);
+
+    mockedCookieHeaderValue = student.sessionCookieValue;
+    const review = { action: "review", enrollmentCode: classroom.enrollmentCode };
+    expect((await joinClassroom(request(review))).status).toBe(403);
+    await db.saveUser({ ...student.user, emailVerified: true });
+    expect((await createClassroom(request(details))).status).toBe(403);
+    expect((await analytics()).status).toBe(403);
+    const reviewed = await joinClassroom(request(review));
+    expect(await reviewed.json()).toEqual({ classroom: { id: classroom.id, name: details.name, subject: details.subject, teacherName: teacher.user.fullName } });
+    expect(await db.getEnrollment(classroom.id, student.user.uid)).toBeNull();
+    const confirmed = { ...review, action: "join", classroomId: classroom.id, confirmed: true };
+    expect((await joinClassroom(request({ ...confirmed, confirmed: false }))).status).toBe(400);
+    expect((await joinClassroom(request({ ...confirmed, classroomId: "spoofed" }))).status).toBe(409);
+    const joined = await joinClassroom(request(confirmed));
+    expect(joined.status).toBe(200);
+    const { enrollment } = await joined.json();
+    expect(enrollment).toMatchObject({ shareAssessments: false, classroomId: classroom.id });
+    const grant = { classroomId: classroom.id, enrollmentId: enrollment.id, expectedConsentId: null, granted: true, policyVersion: 1 };
+    expect((await changeConsent(request({ ...grant, enrollmentId: "spoofed" }))).status).toBe(404);
+    expect((await changeConsent(request(grant))).status).toBe(200);
+    expect((await changeConsent(request(grant))).status).toBe(409);
+    for (let attempt = 0; attempt < 7; attempt++) {
+      expect((await joinClassroom(request(review))).status).toBe(200);
+    }
+    expect((await joinClassroom(request(review))).status).toBe(429);
+    expect((await leaveClassroom(request({ classroomId: classroom.id }))).status).toBe(200);
+    expect((await changeConsent(request(grant))).status).toBe(404);
+    mockedCookieHeaderValue = teacher.sessionCookieValue;
+    const finalAnalytics = await analytics();
+    expect(finalAnalytics.headers.get("Cache-Control")).toBe("private, no-store");
+    expect((await finalAnalytics.json()).students).toEqual([]);
+  });
+
   it("durably deletes personal workspace records on DELETE /api/workspace while preserving account, credentials, sessions, and classrooms", async () => {
     const teacherSignup = await registerUserAccount({
       fullName: "Prof. Meenakshi Sundaram",
       email: "meenakshi@university.invalid",
       password: "FacultyPassword99",
       role: "teacher",
-      teacherApprovalCode: "M5-INST-FACULTY-2026",
     });
-    const classroom = await createClassroomForTeacher(teacherSignup.user, {
+    const classroom = await createClassroomForTeacher({ ...teacherSignup.user, emailVerified: true }, {
       name: "CS410 Distributed Systems",
       subject: "Computer Science",
     });
@@ -555,9 +615,10 @@ describe("Milestone 5 — Scoped Workspace Deletion (DELETE /api/workspace) & Tu
       password: "StudentPassword99",
       role: "student",
     });
-    await joinClassroomWithCode(studentSignup.user, {
+    await joinClassroomWithCode({ ...studentSignup.user, emailVerified: true }, {
       enrollmentCode: classroom.enrollmentCode,
-      shareAssessments: true,
+      classroomId: classroom.id,
+      confirmed: true,
     });
 
     const wsKey = `user:${studentSignup.user.uid}`;

@@ -1,7 +1,8 @@
 import { NextResponse } from "next/server";
 import { z, ZodError } from "zod";
 import { AuthError, requireAuthenticatedUser } from "@/lib/auth/service";
-import { joinClassroomWithCode } from "@/lib/classrooms/service";
+import { ClassroomIdSchema } from "@/lib/classrooms/consent";
+import { joinClassroomWithCode, reviewClassroomEnrollment } from "@/lib/classrooms/service";
 import { DatabaseConfigError } from "@/lib/db/adapter";
 import {
   CsrfValidationError,
@@ -13,10 +14,11 @@ import {
 
 export const runtime = "nodejs";
 
-const JoinSchema = z.object({
-  enrollmentCode: z.string().min(4).max(20),
-  shareAssessments: z.boolean().optional().default(true),
-});
+const enrollmentCode = z.string().trim().toUpperCase().regex(/^UT-[A-HJ-NP-Z2-9]{6}$/);
+const JoinSchema = z.discriminatedUnion("action", [
+  z.object({ action: z.literal("review"), enrollmentCode }).strict(),
+  z.object({ action: z.literal("join"), enrollmentCode, classroomId: ClassroomIdSchema, confirmed: z.literal(true) }).strict(),
+]);
 
 export async function POST(request: Request) {
   try {
@@ -35,6 +37,9 @@ export async function POST(request: Request) {
     const body = await readValidatedJsonBody(request, 16 * 1024);
     const parsed = JoinSchema.parse(body);
 
+    if (parsed.action === "review") {
+      return NextResponse.json({ classroom: await reviewClassroomEnrollment(student, parsed.enrollmentCode) });
+    }
     const enrollment = await joinClassroomWithCode(student, parsed);
     return NextResponse.json({ enrollment }, { status: 200 });
   } catch (err) {
@@ -46,7 +51,7 @@ export async function POST(request: Request) {
     }
     if (err instanceof SyntaxError || err instanceof ZodError) {
       return NextResponse.json(
-        { error: "Please enter a valid classroom enrollment code." },
+        { error: "Enter a valid code and confirm the classroom before joining." },
         { status: 400 }
       );
     }

@@ -1,6 +1,5 @@
 import { NextResponse } from "next/server";
 import { z, ZodError } from "zod";
-import { AUTH_CONFIG } from "@/config";
 import {
   AuthError,
   getAuthenticatedSession,
@@ -24,7 +23,6 @@ export async function GET() {
     return NextResponse.json(
       {
         user: session?.user ?? null,
-        authProvider: AUTH_CONFIG.provider,
         emailDeliveryConfigured: isEmailDeliveryConfigured(),
       },
       { status: 200, headers: { "Cache-Control": "no-store" } }

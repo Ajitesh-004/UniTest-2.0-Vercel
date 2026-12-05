@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { z, ZodError } from "zod";
-import { AUTH_CONFIG, RATE_LIMIT_CONFIG } from "@/config";
+import { RATE_LIMIT_CONFIG } from "@/config";
 import {
   attachAuthSessionCookie,
   authenticateUserLogin,
@@ -20,8 +20,7 @@ export const runtime = "nodejs";
 
 const LoginBodySchema = z.object({
   email: z.string().email().max(180),
-  password: z.string().min(1).max(128).optional(),
-  firebaseIdToken: z.string().optional(),
+  password: z.string().min(1).max(128),
 });
 
 export async function POST(request: Request) {
@@ -51,7 +50,7 @@ export async function POST(request: Request) {
     attachAuthSessionCookie(headers, sessionCookieValue);
 
     return NextResponse.json(
-      { user, authProvider: AUTH_CONFIG.provider },
+      { user },
       { status: 200, headers }
     );
   } catch (err) {

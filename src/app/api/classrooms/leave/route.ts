@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { z, ZodError } from "zod";
 import { AuthError, requireAuthenticatedUser } from "@/lib/auth/service";
+import { ClassroomIdSchema } from "@/lib/classrooms/consent";
 import { leaveClassroomEnrollment } from "@/lib/classrooms/service";
 import { DatabaseConfigError } from "@/lib/db/adapter";
 import {
@@ -13,7 +14,7 @@ import {
 export const runtime = "nodejs";
 
 const LeaveSchema = z.object({
-  classroomId: z.string().min(1),
+  classroomId: ClassroomIdSchema,
 });
 
 export async function POST(request: Request) {

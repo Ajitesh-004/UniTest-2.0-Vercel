@@ -63,7 +63,8 @@ export async function POST(request: Request) {
           completedResultId: matchingResult.id,
           lastEvaluationError: null,
           isPreview: false,
-          sharedWithClassroom: false,
+          classroomContext: matchingResult.classroomContext,
+          sharedWithClassroom: Boolean(matchingResult.classroomContext),
           parentAssessmentId: matchingResult.parentAssessmentId ?? null,
           createdAt: matchingResult.submittedAt,
           durationMinutes: 20,
@@ -99,6 +100,8 @@ export async function POST(request: Request) {
 
     const retakeAssessment: Assessment = {
       ...source,
+      classroomId: source.classroomContext?.classroomId ?? null,
+      sharedWithClassroom: Boolean(source.classroomContext),
       ownerUserId: user.uid,
       id: createId("assess"),
       sourceTemplateId: templateKey,

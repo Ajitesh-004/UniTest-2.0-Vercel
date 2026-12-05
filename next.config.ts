@@ -7,7 +7,7 @@ const contentSecurityPolicy = [
   "style-src 'self' 'unsafe-inline'",
   "img-src 'self' data: blob:",
   "font-src 'self'",
-  `connect-src 'self' https://identitytoolkit.googleapis.com https://securetoken.googleapis.com${development ? " ws: wss:" : ""}`,
+  `connect-src 'self'${development ? " ws: wss:" : ""}`,
   "worker-src 'self'",
   "form-action 'self'",
   "frame-ancestors 'none'",
@@ -47,8 +47,6 @@ const nextConfig: NextConfig = {
   reactStrictMode: true,
   poweredByHeader: false,
   serverExternalPackages: [
-    "@google-cloud/firestore",
-    "firebase-admin",
     "nodemailer",
     "@neondatabase/serverless",
     "ws",

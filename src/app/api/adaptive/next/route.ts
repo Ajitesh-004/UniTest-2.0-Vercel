@@ -103,7 +103,7 @@ export async function POST(request: Request) {
       parentAssessmentId: parsed.previousAssessmentId,
       adaptiveTargets,
       avoidQuestionTexts: parsed.avoidQuestionTexts,
-      sharedWithClassroom: user.shareProgressWithClassrooms,
+      sharedWithClassroom: false,
     }, request.signal, deadlineAt);
     throwIfGeminiCancelled(request.signal, deadlineAt);
     assessment.ownerUserId = user.uid;

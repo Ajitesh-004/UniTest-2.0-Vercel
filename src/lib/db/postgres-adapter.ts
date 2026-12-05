@@ -898,17 +898,15 @@ export class PostgresDatabaseAdapter implements DatabaseAdapter {
     return res.rows.map((r) => ({ ...r.data, studentCount: r.student_count }));
   }
 
-  async createEnrollment(enrollment: Enrollment): Promise<void> {
-    await this.withTransaction(async (tx) => {
+  async createEnrollment(enrollment: Enrollment): Promise<Enrollment> {
+    return this.withTransaction(async (tx) => {
       await tx.query("SELECT id FROM classrooms WHERE id = $1 FOR UPDATE", [
         enrollment.classroomId,
       ]);
-      await tx.query(
+      const inserted = await tx.query<{ data: Enrollment }>(
         `INSERT INTO enrollments (classroom_id, student_id, share_assessments, joined_at, data)
          VALUES ($1, $2, $3, $4::timestamptz, $5::jsonb)
-         ON CONFLICT (classroom_id, student_id) DO UPDATE SET
-           share_assessments = EXCLUDED.share_assessments,
-           data = EXCLUDED.data`,
+         ON CONFLICT (classroom_id, student_id) DO NOTHING RETURNING data`,
         [
           enrollment.classroomId,
           enrollment.studentId,
@@ -917,6 +915,15 @@ export class PostgresDatabaseAdapter implements DatabaseAdapter {
           JSON.stringify(enrollment),
         ]
       );
+
+      if (!inserted.rows[0]) {
+        const existing = await tx.query<{ data: Enrollment }>(
+          "SELECT data FROM enrollments WHERE classroom_id = $1 AND student_id = $2",
+          [enrollment.classroomId, enrollment.studentId]
+        );
+        if (!existing.rows[0]) throw new Error("Enrollment changed during insertion.");
+        return existing.rows[0].data;
+      }
 
       await tx.query(
         `WITH cnt AS (
@@ -929,7 +936,21 @@ export class PostgresDatabaseAdapter implements DatabaseAdapter {
          WHERE classrooms.id = $1`,
         [enrollment.classroomId]
       );
+      return inserted.rows[0].data;
     });
+  }
+
+  async updateEnrollmentConsent(enrollment: Enrollment, consent: NonNullable<Enrollment["consent"]>): Promise<Enrollment | null> {
+    await this.ensureSchema();
+    const res = await this.query<{ data: Enrollment }>(
+      `UPDATE enrollments
+       SET share_assessments = $5, data = jsonb_set(jsonb_set(data, '{consent}', $6::jsonb), '{shareAssessments}', to_jsonb($5::boolean))
+       WHERE classroom_id = $1 AND student_id = $2 AND data->>'id' = $3
+         AND (data #>> '{consent,id}') IS NOT DISTINCT FROM $4::text
+       RETURNING data`,
+      [enrollment.classroomId, enrollment.studentId, enrollment.id, enrollment.consent?.id ?? null, consent.granted, JSON.stringify(consent)],
+    );
+    return res.rows[0]?.data ?? null;
   }
 
   async removeEnrollment(

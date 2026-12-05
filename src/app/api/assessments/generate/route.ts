@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { authorizeClassroomAssessment } from "@/lib/classrooms/service";
 import { ZodError } from "zod";
 import { RATE_LIMIT_CONFIG } from "@/config";
 import { AuthError, requireVerifiedUser } from "@/lib/auth/service";
@@ -68,14 +69,19 @@ export async function POST(request: Request) {
           { status: 403 }
         );
       }
-      parsedRequest.sharedWithClassroom =
-        body?.sharedWithClassroom !== undefined
-          ? Boolean(body.sharedWithClassroom)
-          : user.shareProgressWithClassrooms;
     }
 
+    if (parsedRequest.classroomId && parsedRequest.mode !== "student") {
+      throw new ClientValidationError("Start classroom practice in student mode.");
+    }
+    const classroomContext = parsedRequest.classroomId
+      ? await authorizeClassroomAssessment(user, parsedRequest.classroomId)
+      : undefined;
+    parsedRequest.classroomId = classroomContext?.classroomId;
+    parsedRequest.sharedWithClassroom = Boolean(classroomContext);
     const { assessment, modelUsed } = await generateAssessmentWithGemini(parsedRequest, request.signal, deadlineAt);
     assessment.ownerUserId = user.uid;
+    assessment.classroomContext = classroomContext;
 
     // Persist full assessment server-side & register extracted concepts as "unassessed" if new
     const ws = await workspaceRepository.getWorkspace(workspaceId);

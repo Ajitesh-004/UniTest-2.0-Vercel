@@ -2,7 +2,6 @@ import { NextResponse } from "next/server";
 import { z, ZodError } from "zod";
 import { RATE_LIMIT_CONFIG } from "@/config";
 import {
-  approveTeacherAccount,
   AuthError,
   requireAuthenticatedUser,
   resendVerificationEmail,
@@ -33,10 +32,6 @@ const VerifyBodySchema = z.discriminatedUnion("action", [
   z.object({
     action: z.literal("resend"),
   }),
-  z.object({
-    action: z.literal("approve_teacher"),
-    approvalCode: z.string().min(3).max(120),
-  }),
 ]);
 
 export async function POST(request: Request) {
@@ -56,8 +51,6 @@ export async function POST(request: Request) {
     const actionLimit =
       parsed.action === "resend"
         ? RATE_LIMIT_CONFIG.authResendPerMinute
-        : parsed.action === "approve_teacher"
-        ? RATE_LIMIT_CONFIG.authTeacherApprovalPerMinute
         : RATE_LIMIT_CONFIG.authVerifyPerMinute;
 
     const rate = await enforceDistributedRateLimit(
@@ -90,14 +83,6 @@ export async function POST(request: Request) {
     if (parsed.action === "resend") {
       const res = await resendVerificationEmail(user.uid);
       return NextResponse.json(res, { status: 200 });
-    }
-
-    if (parsed.action === "approve_teacher") {
-      const updatedUser = await approveTeacherAccount({
-        uid: user.uid,
-        approvalCode: parsed.approvalCode,
-      });
-      return NextResponse.json({ ok: true, user: updatedUser }, { status: 200 });
     }
 
     const updatedUser = await verifyEmailOwnership({

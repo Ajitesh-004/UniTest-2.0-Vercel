@@ -98,6 +98,7 @@ export async function PUT(request: Request) {
       }
       await workspaceRepository.saveAssessment(workspaceId, {
         ...parsed, ownerUserId: user.uid, isPreview: false, createdAt: saved.createdAt,
+        classroomId: null, classroomContext: undefined, sharedWithClassroom: false,
       });
     }
 

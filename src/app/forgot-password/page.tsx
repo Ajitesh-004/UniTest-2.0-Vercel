@@ -4,15 +4,9 @@ import React, { useEffect, useState } from "react";
 import Link from "next/link";
 import { AlertCircle, CheckCircle2, Loader2, Mail } from "lucide-react";
 import { UniTestLogo } from "@/components/brand/UniTestLogo";
-import { useAuth } from "@/components/providers/AuthProvider";
-import {
-  getFirebaseBrowserAuth,
-  isFirebaseClientConfigured,
-} from "@/lib/auth/firebase-client";
 import { Button, Card } from "@/components/ui/Primitives";
 
 export default function ForgotPasswordPage() {
-  const { authProvider } = useAuth();
   const [email, setEmail] = useState("");
   const [fieldError, setFieldError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
@@ -39,17 +33,6 @@ export default function ForgotPasswordPage() {
     setLoading(true);
 
     try {
-      if (authProvider === "firebase" && isFirebaseClientConfigured()) {
-        const fbAuth = await getFirebaseBrowserAuth();
-        if (fbAuth) {
-          const { sendPasswordResetEmail } = await import("firebase/auth");
-          await sendPasswordResetEmail(fbAuth, trimmed);
-          setSubmitted(true);
-          setCooldown(60);
-          return;
-        }
-      }
-
       const res = await fetch("/api/auth/forgot-password", {
         method: "POST",
         headers: { "Content-Type": "application/json" },

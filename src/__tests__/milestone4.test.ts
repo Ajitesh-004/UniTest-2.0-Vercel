@@ -4,7 +4,6 @@ import path from "node:path";
 import { afterAll, beforeEach, describe, expect, it } from "vitest";
 import { validateAnswerAttachmentCandidate } from "@/lib/assessments/attachment-validation";
 import {
-  approveTeacherAccount,
   authenticateUserLogin,
   changeAuthenticatedPassword,
   completePasswordReset,
@@ -37,7 +36,6 @@ beforeEach(() => {
   process.env.DB_PROVIDER = "local";
   process.env.UNITEST_LOCAL_DB_PATH = testDbFile;
   process.env.SESSION_SECRET = "unitest_m4_test_secret_32_bytes_minimum_key_77";
-  process.env.TEACHER_APPROVAL_CODE = "FACULTY-AUTH-2026";
   enableTestEmailCapture();
   if (fs.existsSync(testDbFile)) {
     fs.unlinkSync(testDbFile);
@@ -301,7 +299,7 @@ describe("Milestone 4 — Phase B: Email Verification Security, Cooldowns, Brute
     expect(fs.existsSync(testDbFile)).toBe(true);
   });
 
-  it("strictly separates Teacher email ownership verification from Educator authorization", async () => {
+  it("authorizes email-verified teachers without legacy approval", async () => {
     const teacherSignup = await registerUserAccount({
       fullName: "Dr. Siddharth Iyer",
       email: "siyer@university.invalid",
@@ -321,28 +319,10 @@ describe("Milestone 4 — Phase B: Email Verification Security, Cooldowns, Brute
     expect(afterEmailVerify.emailVerified).toBe(true);
     expect(afterEmailVerify.teacherVerified).toBe(false);
 
-    // Email-verified teacher STILL cannot create classrooms or view student records
-    await expect(
-      createClassroomForTeacher(afterEmailVerify, {
-        name: "CS405 Distributed Systems",
-        subject: "Computer Science",
-      })
-    ).rejects.toThrow("verify your educator account");
-
-    // Wrong approval code fails with 403
-    await expect(
-      approveTeacherAccount({
-        uid: teacherSignup.user.uid,
-        approvalCode: "WRONG-CODE",
-      })
-    ).rejects.toThrow("Invalid institutional educator approval code");
-
-    // Correct institutional code grants educator authorization
-    const authorized = await approveTeacherAccount({
-      uid: teacherSignup.user.uid,
-      approvalCode: "FACULTY-AUTH-2026",
-    });
-    expect(authorized.teacherVerified).toBe(true);
+    await expect(createClassroomForTeacher(afterEmailVerify, {
+      name: "CS405 Distributed Systems",
+      subject: "Computer Science",
+    })).resolves.toMatchObject({ teacherId: afterEmailVerify.uid });
   });
 });
 

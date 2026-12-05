@@ -227,14 +227,10 @@ export async function POST(request: Request) {
     result.attemptNumber = fullAssessment.attemptNumber ?? 1;
     result.isPreview = isPreview;
     result.ownerUserId = user.uid;
-    result.sharedWithClassroom =
-      body?.sharedWithClassroom !== undefined
-        ? Boolean(body.sharedWithClassroom)
-        : Boolean(
-            fullAssessment.sharedWithClassroom ??
-              user.shareProgressWithClassrooms ??
-              false
-          );
+    result.classroomContext = !isPreview && fullAssessment.mode === "student"
+      ? fullAssessment.classroomContext
+      : undefined;
+    result.sharedWithClassroom = Boolean(result.classroomContext);
 
     // 6. Persist evaluation result & mark assessment "completed" (skip for Educator Preview runs)
     if (!result.isPreview) {

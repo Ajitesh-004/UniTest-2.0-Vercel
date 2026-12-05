@@ -1,14 +1,13 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { afterAll, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   signSessionCookieValue,
   verifyPasswordScrypt,
   verifySessionCookieValue,
 } from "@/lib/auth/crypto";
 import {
-  approveTeacherAccount,
   authenticateUserLogin,
   completePasswordReset,
   initiatePasswordReset,
@@ -23,10 +22,12 @@ import {
   getCapturedTestEmails,
 } from "@/lib/email/service";
 import {
+  authorizeClassroomAssessment,
   createClassroomForTeacher,
   getAuthorizedClassroomAnalytics,
   joinClassroomWithCode,
   leaveClassroomEnrollment,
+  setClassroomConsent,
 } from "@/lib/classrooms/service";
 import {
   DatabaseConfigError,
@@ -45,7 +46,6 @@ beforeEach(() => {
   process.env.DB_PROVIDER = "local";
   process.env.UNITEST_LOCAL_DB_PATH = testDbFile;
   process.env.SESSION_SECRET = "unitest_m3_test_secret_32_bytes_minimum_key_99";
-  process.env.TEACHER_APPROVAL_CODE = "INST-TEACHER-2026";
   enableTestEmailCapture();
   if (fs.existsSync(testDbFile)) {
     fs.unlinkSync(testDbFile);
@@ -297,7 +297,7 @@ describe("Milestone 3 — Authentication, Cryptographic Password Hashing & Sessi
 });
 
 describe("Milestone 3 — RBAC, Teacher Verification, Classroom Privacy & Cross-User Isolation", () => {
-  it("blocks unverified teachers from creating classrooms until verified, and isolates enrolled vs unenrolled students", async () => {
+  it("enforces teacher verification, ownership and enrollment-specific consent", async () => {
     const teacherSignup = await registerUserAccount({
       fullName: "Prof. Ananya Rao",
       email: "ananya.rao@college.invalid",
@@ -307,39 +307,25 @@ describe("Milestone 3 — RBAC, Teacher Verification, Classroom Privacy & Cross-
     expect(teacherSignup.user.teacherVerified).toBe(false);
     expect("devVerificationCode" in teacherSignup).toBe(false);
 
-    // Unverified teacher MUST be blocked from creating classrooms (403 TEACHER_VERIFICATION_REQUIRED)
+    // A legacy educator approval cannot bypass mandatory email verification.
     await expect(
-      createClassroomForTeacher(teacherSignup.user, {
+      createClassroomForTeacher({ ...teacherSignup.user, teacherVerified: true }, {
         name: "CS301 Algorithms",
         subject: "Computer Science",
       })
-    ).rejects.toThrow("verify your educator account");
+    ).rejects.toMatchObject({ code: "EMAIL_VERIFICATION_REQUIRED" });
 
-    // Extract emailed 6-digit code and confirm email verification ALONE does NOT authorize teacher!
+    // Verify the teacher through the captured verification message.
     const teacherVerifyEmail = getCapturedTestEmails().find(
       (e) => e.category === "verification" && e.to === "ananya.rao@college.invalid"
     );
     const codeMatch = teacherVerifyEmail!.text.match(/Verification Code:\s*(\d{6})/);
-    const emailVerifiedOnly = await verifyEmailOwnership({
+    const verifiedTeacher = await verifyEmailOwnership({
       uid: teacherSignup.user.uid,
       code: codeMatch![1]!,
     });
-    expect(emailVerifiedOnly.emailVerified).toBe(true);
-    expect(emailVerifiedOnly.teacherVerified).toBe(false);
-
-    await expect(
-      createClassroomForTeacher(emailVerifiedOnly, {
-        name: "CS301 Algorithms",
-        subject: "Computer Science",
-      })
-    ).rejects.toThrow("verify your educator account");
-
-    // Authorize educator account separately using institutional educator approval code
-    const verifiedTeacher = await approveTeacherAccount({
-      uid: teacherSignup.user.uid,
-      approvalCode: "INST-TEACHER-2026",
-    });
-    expect(verifiedTeacher.teacherVerified).toBe(true);
+    expect(verifiedTeacher.emailVerified).toBe(true);
+    expect(verifiedTeacher.teacherVerified).toBe(false);
 
     // Verified teacher creates Classroom 1
     const classroom = await createClassroomForTeacher(verifiedTeacher, {
@@ -354,13 +340,13 @@ describe("Milestone 3 — RBAC, Teacher Verification, Classroom Privacy & Cross-
       email: "vikram@college.invalid",
       password: "TeacherPassword99",
       role: "teacher",
-      teacherApprovalCode: "INST-TEACHER-2026",
     });
-    const verifiedOtherTeacher = otherTeacherSignup.user;
-    expect(verifiedOtherTeacher.teacherVerified).toBe(true);
+    const verifiedOtherTeacher = { ...otherTeacherSignup.user, emailVerified: true, teacherVerified: true };
+    await expect(createClassroomForTeacher(verifiedOtherTeacher, { name: "Other class", subject: "Math" }))
+      .resolves.toMatchObject({ teacherId: verifiedOtherTeacher.uid });
     await expect(
       getAuthorizedClassroomAnalytics(verifiedOtherTeacher, classroom.id)
-    ).rejects.toThrow("Access denied");
+    ).rejects.toMatchObject({ code: "FORBIDDEN_CLASSROOM_OWNER" });
 
     // Create Student Enrolled & Student Unenrolled
     const studentEnrolled = (
@@ -387,7 +373,7 @@ describe("Milestone 3 — RBAC, Teacher Verification, Classroom Privacy & Cross-
         name: "Fake Class",
         subject: "CS",
       })
-    ).rejects.toThrow("Only teacher accounts");
+    ).rejects.toMatchObject({ code: "FORBIDDEN_ROLE" });
 
     // Save one shared result, one private self-practice result, and private tutor chat for Enrolled Student
     const wsEnrolled = `user:${studentEnrolled.uid}`;
@@ -432,31 +418,72 @@ describe("Milestone 3 — RBAC, Teacher Verification, Classroom Privacy & Cross-
     const enrolledSnapshot = await workspaceRepository.getWorkspace(wsEnrolled);
     expect(enrolledSnapshot.results.map((r) => r.id)).not.toContain("res_outsider");
 
-    // Enrolled Student joins Prof. Rao's classroom
-    await joinClassroomWithCode(studentEnrolled, {
-      enrollmentCode: classroom.enrollmentCode,
-      shareAssessments: true,
+    const student = { ...studentEnrolled, emailVerified: true };
+    const join = { enrollmentCode: classroom.enrollmentCode, classroomId: classroom.id, confirmed: true as const };
+    const analytics = () => getAuthorizedClassroomAnalytics(verifiedTeacher, classroom.id);
+    expect((await analytics()).students).toHaveLength(0);
+    await expect(joinClassroomWithCode(student, { ...join, classroomId: "wrong-class" }))
+      .rejects.toMatchObject({ code: "CLASSROOM_CHANGED" });
+    const [enrollment, duplicate] = await Promise.all([joinClassroomWithCode(student, join), joinClassroomWithCode(student, join)]);
+    expect(duplicate.id).toBe(enrollment.id);
+    expect((await analytics()).students).toMatchObject([{ sharingEnabled: false, completedCount: 0 }]);
+
+    const legacyRoom = await createClassroomForTeacher(verifiedTeacher, { name: "Legacy classroom", subject: "Science" });
+    await getDatabaseAdapter().createEnrollment({ ...enrollment, id: "legacy-enrollment", classroomId: legacyRoom.id, shareAssessments: true });
+    expect((await getAuthorizedClassroomAnalytics(verifiedTeacher, legacyRoom.id)).students)
+      .toMatchObject([{ sharingEnabled: false, completedCount: 0 }]);
+    await expect(authorizeClassroomAssessment(student, legacyRoom.id)).rejects.toMatchObject({ code: "CLASSROOM_CONSENT_REQUIRED" });
+
+    const choice = { classroomId: classroom.id, enrollmentId: enrollment.id, policyVersion: 1, expectedConsentId: null, granted: true };
+    await expect(setClassroomConsent(student, { ...choice, enrollmentId: "spoofed" })).rejects.toMatchObject({ code: "ENROLLMENT_NOT_FOUND" });
+    await expect(setClassroomConsent({ ...studentOutsider, emailVerified: true }, choice)).rejects.toMatchObject({ code: "ENROLLMENT_NOT_FOUND" });
+    const grant = await setClassroomConsent(student, choice);
+    expect(grant.consent).toMatchObject({ granted: true, policyVersion: 1, recordedAt: expect.any(String) });
+    expect((await analytics()).summary.totalSharedCompletions).toBe(0);
+    const context = await authorizeClassroomAssessment(student, classroom.id);
+    const newResult = { ...makeResult("res_scoped", "assess_scoped", true), classroomContext: context, ownerUserId: student.uid };
+    await workspaceRepository.saveEvaluationResult(wsEnrolled,
+      { ...sampleAssessment, id: "assess_scoped", classroomContext: context }, newResult, newResult.updatedMasteryProfile);
+
+    const visible = await analytics();
+    expect(visible.students[0]?.recentResults.map(result => result.id)).toEqual(["res_scoped"]);
+    expect(JSON.stringify(visible)).not.toMatch(/studentEmail|res_shared|res_private|res_outsider|topMastery|Private tutor question/);
+    const db = getDatabaseAdapter();
+    const laterEnrollment = await db.createEnrollment({
+      ...enrollment,
+      id: "later-analytics-read",
+      studentId: studentOutsider.uid,
+      joinedAt: "2000-01-01T00:00:00.000Z",
+      consent: { ...grant.consent!, id: "different-grant" },
     });
-
-    const analytics = await getAuthorizedClassroomAnalytics(
-      verifiedTeacher,
-      classroom.id
-    );
-    expect(analytics.summary.enrolledCount).toBe(1);
-    expect(analytics.students).toHaveLength(1);
-    expect(analytics.students[0]?.studentId).toBe(studentEnrolled.uid);
-    // Teacher sees ONLY the 1 shared assessment (NOT the private self-practice result, NOT Outsider Student, and NO tutor chat!)
-    expect(analytics.students[0]?.completedCount).toBe(1);
-    expect(analytics.students[0]?.recentResults[0]?.id).toBe("res_shared");
-    expect("tutorHistory" in analytics.students[0]!).toBe(false);
-
-    // Leaving classroom immediately revokes teacher access
-    await leaveClassroomEnrollment(studentEnrolled, classroom.id);
-    const afterLeave = await getAuthorizedClassroomAnalytics(
-      verifiedTeacher,
-      classroom.id
-    );
-    expect(afterLeave.students).toHaveLength(0);
+    const originalListResults = db.listStudentResults.bind(db);
+    const revoke = () => setClassroomConsent(student, { ...choice, expectedConsentId: grant.consent!.id, granted: false });
+    let withdrawal: ReturnType<typeof revoke> | undefined;
+    const listResults = vi.spyOn(db, "listStudentResults").mockImplementation(async (uid) => {
+      if (uid === laterEnrollment.studentId) await (withdrawal = revoke());
+      return originalListResults(uid);
+    });
+    try {
+      expect((await analytics()).summary.totalSharedCompletions).toBe(0);
+      expect(listResults.mock.calls).toEqual([[student.uid], [studentOutsider.uid]]);
+    } finally {
+      listResults.mockRestore();
+    }
+    const withdrawn = await withdrawal;
+    expect(withdrawn?.consent?.granted).toBe(false);
+    await leaveClassroomEnrollment(studentOutsider, classroom.id);
+    expect((await analytics()).summary.totalSharedCompletions).toBe(0);
+    await expect(setClassroomConsent(student, choice)).rejects.toMatchObject({ code: "CONSENT_CHANGED" });
+    const renewed = await setClassroomConsent(student, { ...choice, expectedConsentId: withdrawn!.consent!.id });
+    expect(renewed.consent!.id).not.toBe(grant.consent!.id);
+    expect((await analytics()).summary.totalSharedCompletions).toBe(0);
+    await leaveClassroomEnrollment(student, classroom.id);
+    expect((await analytics()).students).toHaveLength(0);
+    const rejoined = await joinClassroomWithCode(student, join);
+    expect(rejoined.id).not.toBe(enrollment.id);
+    expect(rejoined.consent).toBeUndefined();
+    await setClassroomConsent(student, { ...choice, enrollmentId: rejoined.id });
+    expect((await analytics()).summary.totalSharedCompletions).toBe(0);
   });
 
   it("prevents role self-modification in updateSafeUserProfile", async () => {

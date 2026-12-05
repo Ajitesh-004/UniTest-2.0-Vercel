@@ -60,29 +60,12 @@ export const GEMINI_CONFIG = {
 } as const;
 
 export const AUTH_CONFIG = {
-  /**
-   * "firebase": Uses Firebase Auth + Firebase Admin session verification.
-   * "server": Uses cryptographic scrypt password hashing + HMAC-SHA256 HTTP-only session cookies
-   *           backed by the active DatabaseAdapter (Firestore in prod, persistent local DB in dev).
-   */
-  get provider(): "firebase" | "server" {
-    const explicit = process.env.AUTH_PROVIDER?.trim().toLowerCase();
-    if (explicit === "firebase") return "firebase";
-    if (explicit === "server") return "server";
-    return process.env.NEXT_PUBLIC_FIREBASE_API_KEY?.trim()
-      ? "firebase"
-      : "server";
-  },
   sessionCookieName: "unitest_session",
   sessionMaxAgeSeconds: 60 * 60 * 24 * 7, // 7 days
   verificationTtlMinutes: 15,
   verificationMaxAttempts: 5,
   resendCooldownSeconds: 60,
   resetTokenTtlMinutes: 30,
-  get teacherApprovalCode(): string | undefined {
-    const code = process.env.TEACHER_APPROVAL_CODE?.trim();
-    return code || undefined;
-  },
   get adminDiagnosticsEmails(): string[] {
     const raw = process.env.ADMIN_DIAGNOSTICS_EMAILS?.trim();
     if (!raw) return [];
@@ -162,22 +145,28 @@ export const EMAIL_CONFIG = {
   },
 } as const;
 
+export class DatabaseConfigError extends Error {
+  public readonly statusCode = 503;
+  constructor(message: string) {
+    super(message);
+    this.name = "DatabaseConfigError";
+  }
+}
+
 export const DB_CONFIG = {
   /**
    * "postgres":  NeonDB Serverless PostgreSQL (Primary permanent database across Cloud Run & Vercel).
-   * "firestore": Google Cloud Firestore (Optional cloud alternative).
    * "local":     Persistent local file database (.data/unitest-db.json) for development & automated tests ONLY.
    */
-  get provider(): "postgres" | "firestore" | "local" {
+  get provider(): "postgres" | "local" {
     const explicit = process.env.DB_PROVIDER?.trim().toLowerCase();
-    if (explicit === "postgres" || explicit === "postgresql" || explicit === "neon") {
-      return "postgres";
+    if (explicit === "firestore" || process.env.FIRESTORE_ENABLED?.trim().toLowerCase() === "true") {
+      throw new DatabaseConfigError("Firestore storage has been retired. Check the existing data before configuring DB_PROVIDER=postgres.");
     }
-    if (explicit === "firestore") return "firestore";
+    if (explicit === "postgres" || explicit === "postgresql" || explicit === "neon") return "postgres";
     if (explicit === "local") return "local";
-    if (this.databaseUrl) return "postgres";
-    if (process.env.FIRESTORE_ENABLED === "true") return "firestore";
-    return process.env.NODE_ENV === "production" ? "postgres" : "local";
+    if (explicit) throw new DatabaseConfigError("DB_PROVIDER must be postgres, or local for development.");
+    return this.databaseUrl || process.env.NODE_ENV === "production" ? "postgres" : "local";
   },
   get databaseUrl(): string | undefined {
     const value = process.env.VERCEL_ENV === "preview"
@@ -290,25 +279,9 @@ export const RATE_LIMIT_CONFIG = {
   authVerifyPerMinute: 12,
   authResendPerMinute: 4,
   authPasswordResetPerMinute: 6,
-  authTeacherApprovalPerMinute: 8,
 } as const;
 
 export const CLOUD_CONFIG = {
-  get firestoreEnabled(): boolean {
-    return (
-      process.env.FIRESTORE_ENABLED === "true" ||
-      DB_CONFIG.provider === "firestore"
-    );
-  },
-  get googleCloudProject(): string | undefined {
-    const val =
-      process.env.GOOGLE_CLOUD_PROJECT?.trim() ||
-      process.env.NEXT_PUBLIC_FIREBASE_PROJECT_ID?.trim();
-    return val || undefined;
-  },
-  get firestoreCollectionPrefix(): string {
-    return process.env.FIRESTORE_COLLECTION_PREFIX?.trim() || "unitest_v2";
-  },
   get rateLimitPerMinute(): number {
     const parsed = Number(process.env.RATE_LIMIT_REQUESTS_PER_MINUTE);
     return Number.isFinite(parsed) && parsed >= 5 ? parsed : 40;

@@ -27,4 +27,4 @@ docs/
 scripts/
 src/__tests__/
 src/**/*.test.ts
-vitest.config.ts
+vitest.config.mts

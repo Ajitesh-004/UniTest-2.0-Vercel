@@ -3,26 +3,15 @@ import crypto from "node:crypto";
 import { AuthError } from "@/lib/auth/service";
 import { getDatabaseAdapter } from "@/lib/db/adapter";
 import type {
+  AssessmentResult,
   Classroom,
-  ConceptMasteryRecord,
+  ClassroomAssessmentContext,
+  ClassroomConsent,
   Enrollment,
   UserProfile,
 } from "@/lib/schemas";
+import { CLASSROOM_CONSENT_POLICY_VERSION } from "@/lib/classrooms/consent";
 import { createId } from "@/lib/utils";
-
-/**
- * Classroom Enrollment & Scoped Teacher-Student Academic Analytics Service.
- *
- * Strict Privacy & Authorization Rules:
- * 1. Only verified teachers (`role === "teacher" && teacherVerified === true`) can create
- *    classrooms or inspect classroom analytics.
- * 2. Teachers can ONLY inspect classrooms they created (`classroom.teacherId === teacher.uid`).
- * 3. Teachers can ONLY see academic records of students currently enrolled in that classroom,
- *    and ONLY when both `enrollment.shareAssessments` and `student.shareProgressWithClassrooms`
- *    are enabled, and ONLY for assessments marked `sharedWithClassroom !== false && !isPreview`.
- * 4. Private student self-practice assessments and private AI Tutor conversations are NEVER
- *    queried or returned to teachers.
- */
 
 const CODE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
 
@@ -43,20 +32,7 @@ export async function createClassroomForTeacher(
     description?: string;
   }
 ): Promise<Classroom> {
-  if (teacher.role !== "teacher") {
-    throw new AuthError(
-      "Only teacher accounts can create classrooms.",
-      403,
-      "FORBIDDEN_ROLE"
-    );
-  }
-  if (!teacher.teacherVerified) {
-    throw new AuthError(
-      "Please verify your educator account before creating classrooms.",
-      403,
-      "TEACHER_VERIFICATION_REQUIRED"
-    );
-  }
+  assertClassroomTeacher(teacher);
 
   const db = getDatabaseAdapter();
   let code = generateEnrollmentCode();
@@ -83,263 +59,189 @@ export async function createClassroomForTeacher(
   return classroom;
 }
 
+export function assertClassroomTeacher(user: UserProfile): void {
+  if (user.role !== "teacher") throw new AuthError("Teacher role required.", 403, "FORBIDDEN_ROLE");
+  if (!user.emailVerified) throw new AuthError("Verify your email to manage classrooms.", 403, "EMAIL_VERIFICATION_REQUIRED");
+}
+
+function assertClassroomStudent(user: UserProfile): void {
+  if (user.role !== "student") throw new AuthError("Student role required.", 403, "FORBIDDEN_ROLE");
+  if (!user.emailVerified) throw new AuthError("Verify your email to join or share classroom activity.", 403, "EMAIL_VERIFICATION_REQUIRED");
+}
+
+export async function reviewClassroomEnrollment(student: UserProfile, code: string) {
+  assertClassroomStudent(student);
+  const classroom = await getDatabaseAdapter().getClassroomByCode(code);
+  if (!classroom) throw new AuthError("Classroom not found. Check the code with your teacher.", 404, "CLASSROOM_NOT_FOUND");
+  const { id, name, subject, teacherName } = classroom;
+  return { id, name, subject, teacherName };
+}
+
 export async function joinClassroomWithCode(
   student: UserProfile,
-  params: { enrollmentCode: string; shareAssessments?: boolean }
+  params: { enrollmentCode: string; classroomId: string; confirmed: true },
 ): Promise<Enrollment> {
-  if (student.role !== "student") {
-    throw new AuthError(
-      "Only student accounts can join classrooms using an enrollment code.",
-      403,
-      "FORBIDDEN_ROLE"
-    );
+  if (params.confirmed !== true) throw new AuthError("Confirm the classroom before joining.", 400, "CONFIRMATION_REQUIRED");
+  const classroom = await reviewClassroomEnrollment(student, params.enrollmentCode);
+  if (classroom.id !== params.classroomId) {
+    throw new AuthError("Review the classroom before joining.", 409, "CLASSROOM_CHANGED");
   }
-
   const db = getDatabaseAdapter();
-  const classroom = await db.getClassroomByCode(params.enrollmentCode);
-  if (!classroom) {
-    throw new AuthError(
-      "No classroom found with that enrollment code. Check the code with your teacher.",
-      404,
-      "CLASSROOM_NOT_FOUND"
-    );
+  const saved = await db.getClassroomById(classroom.id);
+  if (!saved || saved.enrollmentCode.toUpperCase() !== params.enrollmentCode.trim().toUpperCase()) {
+    throw new AuthError("Review the classroom before joining.", 409, "CLASSROOM_CHANGED");
   }
-
-  const existing = await db.getEnrollment(classroom.id, student.uid);
-  if (existing) {
-    return existing;
-  }
-
-  const enrollment: Enrollment = {
-    id: createId("enr"),
-    classroomId: classroom.id,
-    classroomName: classroom.name,
-    subject: classroom.subject,
-    teacherId: classroom.teacherId,
-    teacherName: classroom.teacherName,
+  return db.createEnrollment({
+    id: crypto.randomUUID(),
+    classroomId: saved.id,
+    classroomName: saved.name,
+    subject: saved.subject,
+    teacherId: saved.teacherId,
+    teacherName: saved.teacherName,
     studentId: student.uid,
     studentName: student.fullName,
     studentEmail: student.email,
-    shareAssessments: params.shareAssessments ?? true,
+    shareAssessments: false,
     joinedAt: new Date().toISOString(),
-  };
-
-  await db.createEnrollment(enrollment);
-  return enrollment;
+  });
 }
 
-export async function leaveClassroomEnrollment(
+export async function leaveClassroomEnrollment(student: UserProfile, classroomId: string): Promise<void> {
+  if (student.role !== "student") throw new AuthError("Student role required.", 403, "FORBIDDEN_ROLE");
+  await getDatabaseAdapter().removeEnrollment(classroomId, student.uid);
+}
+
+function activeConsent(enrollment: Enrollment): ClassroomConsent | null {
+  const consent = enrollment.consent;
+  return consent?.granted === true && consent.policyVersion === CLASSROOM_CONSENT_POLICY_VERSION && consent.id &&
+    Number.isFinite(Date.parse(consent.recordedAt)) ? consent : null;
+}
+
+function matchesMembership(enrollment: Enrollment | null, classroom: Classroom, studentId: string): enrollment is Enrollment {
+  return enrollment !== null && enrollment.classroomId === classroom.id &&
+    enrollment.teacherId === classroom.teacherId && enrollment.studentId === studentId;
+}
+
+export async function setClassroomConsent(
   student: UserProfile,
-  classroomId: string
-): Promise<void> {
-  if (student.role !== "student") {
-    throw new AuthError("Only students can leave enrollments.", 403, "FORBIDDEN_ROLE");
+  input: { classroomId: string; enrollmentId: string; expectedConsentId: string | null; granted: boolean; policyVersion: number },
+) {
+  if (input.granted) assertClassroomStudent(student);
+  else if (student.role !== "student") throw new AuthError("Student role required.", 403, "FORBIDDEN_ROLE");
+  if (input.policyVersion !== CLASSROOM_CONSENT_POLICY_VERSION) {
+    throw new AuthError("Review the current sharing policy.", 409, "CONSENT_POLICY_CHANGED");
   }
   const db = getDatabaseAdapter();
-  await db.removeEnrollment(classroomId, student.uid);
-}
-
-export interface AuthorizedStudentClassroomSummary {
-  studentId: string;
-  studentName: string;
-  studentEmail: string;
-  joinedAt: string;
-  sharingEnabled: boolean;
-  completedCount: number;
-  averageScore: number | null;
-  lastCompletedAt: string | null;
-  recentResults: {
-    id: string;
-    assessmentTitle: string;
-    subject: string;
-    percentage: number;
-    totalMarksAwarded: number;
-    totalMaxMarks: number;
-    submittedAt: string;
-  }[];
-  topMastery: Pick<
-    ConceptMasteryRecord,
-    "concept" | "topic" | "status" | "masteryScore"
-  >[];
-}
-
-export interface ClassroomPerformanceOverview {
-  classroom: Classroom;
-  summary: {
-    enrolledCount: number;
-    sharingStudentsCount: number;
-    totalSharedCompletions: number;
-    classAverageScore: number | null;
-    weakestConcepts: { concept: string; avgScore: number; studentCount: number }[];
-    commonMisconceptions: { misconception: string; occurrences: number }[];
-  };
-  students: AuthorizedStudentClassroomSummary[];
-}
-
-export async function getAuthorizedClassroomAnalytics(
-  teacher: UserProfile,
-  classroomId: string
-): Promise<ClassroomPerformanceOverview> {
-  if (teacher.role !== "teacher") {
-    throw new AuthError("Teacher role required.", 403, "FORBIDDEN_ROLE");
+  const [classroom, enrollment] = await Promise.all([
+    db.getClassroomById(input.classroomId),
+    db.getEnrollment(input.classroomId, student.uid),
+  ]);
+  if (!classroom || !matchesMembership(enrollment, classroom, student.uid) || enrollment.id !== input.enrollmentId) {
+    throw new AuthError("Active enrollment required.", 404, "ENROLLMENT_NOT_FOUND");
   }
-  if (!teacher.teacherVerified) {
-    throw new AuthError(
-      "Educator verification required before accessing student analytics.",
-      403,
-      "TEACHER_VERIFICATION_REQUIRED"
-    );
+  if ((enrollment.consent?.id ?? null) !== input.expectedConsentId) {
+    throw new AuthError("Sharing settings changed. Refresh and try again.", 409, "CONSENT_CHANGED");
   }
+  if (input.granted ? activeConsent(enrollment) : enrollment.consent?.granted === false) return enrollment;
+  const updated = await db.updateEnrollmentConsent(enrollment, {
+    id: crypto.randomUUID(),
+    granted: input.granted,
+    recordedAt: new Date().toISOString(),
+    policyVersion: CLASSROOM_CONSENT_POLICY_VERSION,
+  });
+  if (!updated) throw new AuthError("Sharing settings changed. Refresh and try again.", 409, "CONSENT_CHANGED");
+  return updated;
+}
 
+export async function authorizeClassroomAssessment(student: UserProfile, classroomId: string): Promise<ClassroomAssessmentContext> {
+  assertClassroomStudent(student);
+  const db = getDatabaseAdapter();
+  const [classroom, enrollment] = await Promise.all([
+    db.getClassroomById(classroomId),
+    db.getEnrollment(classroomId, student.uid),
+  ]);
+  if (!classroom || !matchesMembership(enrollment, classroom, student.uid)) {
+    throw new AuthError("Active enrollment required.", 404, "ENROLLMENT_NOT_FOUND");
+  }
+  const owner = await db.getUserById(classroom.teacherId);
+  if (owner?.role !== "teacher" || !owner.emailVerified) {
+    throw new AuthError("Classroom sharing is unavailable.", 403, "CLASSROOM_SHARING_UNAVAILABLE");
+  }
+  const consent = activeConsent(enrollment);
+  if (!consent) throw new AuthError("Grant sharing consent for this classroom first.", 403, "CLASSROOM_CONSENT_REQUIRED");
+  return { classroomId: classroom.id, teacherId: classroom.teacherId, enrollmentId: enrollment.id, consentId: consent.id };
+}
+
+export async function getAuthorizedClassroomAnalytics(teacher: UserProfile, classroomId: string) {
+  assertClassroomTeacher(teacher);
   const db = getDatabaseAdapter();
   const classroom = await db.getClassroomById(classroomId);
-  if (!classroom) {
-    throw new AuthError("Classroom not found.", 404, "CLASSROOM_NOT_FOUND");
-  }
-
+  if (!classroom) throw new AuthError("Classroom not found.", 404, "CLASSROOM_NOT_FOUND");
   if (classroom.teacherId !== teacher.uid) {
-    throw new AuthError(
-      "Access denied. You can only inspect classrooms that you own.",
-      403,
-      "FORBIDDEN_CLASSROOM_OWNER"
-    );
+    throw new AuthError("You can only inspect classrooms you own.", 403, "FORBIDDEN_CLASSROOM_OWNER");
   }
 
-  const enrollments = await db.listClassroomEnrollments(classroomId);
-  const students: AuthorizedStudentClassroomSummary[] = [];
-
-  let totalScoreSum = 0;
-  let totalScoreCount = 0;
-  let sharingStudentsCount = 0;
-
-  const conceptAccumulator = new Map<
-    string,
-    { label: string; sum: number; count: number }
-  >();
-  const misconceptionCounts = new Map<string, number>();
-
-  for (const enr of enrollments) {
-    const studentProfile = await db.getUserById(enr.studentId);
-    const sharingAllowed = Boolean(
-      enr.shareAssessments &&
-        (studentProfile?.shareProgressWithClassrooms ?? true)
-    );
-
-    if (!sharingAllowed) {
-      students.push({
-        studentId: enr.studentId,
-        studentName: enr.studentName,
-        studentEmail: enr.studentEmail,
-        joinedAt: enr.joinedAt,
-        sharingEnabled: false,
-        completedCount: 0,
-        averageScore: null,
-        lastCompletedAt: null,
-        recentResults: [],
-        topMastery: [],
-      });
-      continue;
-    }
-
-    sharingStudentsCount += 1;
-    const [allStudentResults, mastery] = await Promise.all([
-      db.listStudentResults(enr.studentId),
-      db.getMasteryProfile(enr.studentId),
-    ]);
-
-    // Filter strictly to assessments shared with classrooms (exclude private self-practice & previews)
-    const sharedResults = allStudentResults.filter(
-      (r) => r.sharedWithClassroom !== false && !r.isPreview
-    );
-
-    const completedCount = sharedResults.length;
-    const averageScore =
-      completedCount > 0
-        ? Math.round(
-            sharedResults.reduce((s, r) => s + r.percentage, 0) / completedCount
-          )
-        : null;
-
-    for (const r of sharedResults) {
-      totalScoreSum += r.percentage;
-      totalScoreCount += 1;
-      for (const m of r.misconceptionsSummary) {
-        const clean = m.trim();
-        if (clean) {
-          misconceptionCounts.set(
-            clean,
-            (misconceptionCounts.get(clean) ?? 0) + 1
-          );
-        }
-      }
-    }
-
-    for (const c of mastery) {
-      if (c.masteryScore !== null && c.status !== "unassessed") {
-        const key = c.concept.toLowerCase();
-        const cur = conceptAccumulator.get(key) ?? {
-          label: c.concept,
-          sum: 0,
-          count: 0,
-        };
-        cur.sum += c.masteryScore;
-        cur.count += 1;
-        conceptAccumulator.set(key, cur);
-      }
-    }
-
-    students.push({
-      studentId: enr.studentId,
-      studentName: enr.studentName,
-      studentEmail: enr.studentEmail,
-      joinedAt: enr.joinedAt,
-      sharingEnabled: true,
-      completedCount,
-      averageScore,
-      lastCompletedAt: sharedResults[0]?.submittedAt ?? null,
-      recentResults: sharedResults.slice(0, 8).map((r) => ({
-        id: r.id,
-        assessmentTitle: r.assessmentTitle,
-        subject: r.subject,
-        percentage: r.percentage,
-        totalMarksAwarded: r.totalMarksAwarded,
-        totalMaxMarks: r.totalMaxMarks,
-        submittedAt: r.submittedAt,
-      })),
-      topMastery: mastery.slice(0, 8).map((m) => ({
-        concept: m.concept,
-        topic: m.topic,
-        status: m.status,
-        masteryScore: m.masteryScore,
-      })),
+  const enrollments = await db.listClassroomEnrollments(classroom.id);
+  const resultsByEnrollment = new Map<string, { consentId: string; results: AssessmentResult[] }>();
+  for (const enrollment of enrollments) {
+    const consent = activeConsent(enrollment);
+    if (!consent || !matchesMembership(enrollment, classroom, enrollment.studentId)) continue;
+    resultsByEnrollment.set(enrollment.id, {
+      consentId: consent.id,
+      results: await db.listStudentResults(enrollment.studentId),
     });
   }
 
-  const weakestConcepts = Array.from(conceptAccumulator.values())
-    .map((c) => ({
-      concept: c.label,
-      avgScore: Math.round(c.sum / c.count),
-      studentCount: c.count,
-    }))
-    .sort((a, b) => a.avgScore - b.avgScore)
-    .slice(0, 6);
-
-  const commonMisconceptions = Array.from(misconceptionCounts.entries())
-    .map(([misconception, occurrences]) => ({ misconception, occurrences }))
-    .sort((a, b) => b.occurrences - a.occurrences)
-    .slice(0, 6);
-
+  // Recheck the entire roster after all result reads. A consent change during
+  // any of those reads must also suppress results already fetched for earlier students.
+  const currentEnrollments = await db.listClassroomEnrollments(classroom.id);
+  const students = [];
+  let classScore = 0;
+  let totalSharedCompletions = 0;
+  for (const current of currentEnrollments) {
+    if (!matchesMembership(current, classroom, current.studentId)) continue;
+    const fetched = resultsByEnrollment.get(current.id);
+    const currentConsent = activeConsent(current);
+    const sharedResults = currentConsent && fetched && currentConsent.id === fetched.consentId
+      ? fetched.results.filter(result => {
+          const context = result.classroomContext;
+          return result.sharedWithClassroom === true && result.isPreview === false &&
+            result.mode === "student" && result.ownerUserId === current.studentId &&
+            context?.classroomId === classroom.id && context.teacherId === teacher.uid &&
+            context.enrollmentId === current.id && context.consentId === currentConsent.id;
+        })
+      : [];
+    const sum = sharedResults.reduce((total, result) => total + result.percentage, 0);
+    classScore += sum;
+    totalSharedCompletions += sharedResults.length;
+    students.push({
+      studentId: current.id,
+      studentName: current.studentName,
+      joinedAt: current.joinedAt,
+      sharingEnabled: currentConsent !== null,
+      completedCount: sharedResults.length,
+      averageScore: sharedResults.length ? Math.round(sum / sharedResults.length) : null,
+      recentResults: sharedResults.slice(0, 8).map(result => ({
+        id: result.id,
+        assessmentTitle: result.assessmentTitle,
+        subject: result.subject,
+        percentage: result.percentage,
+        totalMarksAwarded: result.totalMarksAwarded,
+        totalMaxMarks: result.totalMaxMarks,
+        submittedAt: result.submittedAt,
+      })),
+    });
+  }
   return {
     classroom,
     summary: {
-      enrolledCount: enrollments.length,
-      sharingStudentsCount,
-      totalSharedCompletions: totalScoreCount,
-      classAverageScore:
-        totalScoreCount > 0 ? Math.round(totalScoreSum / totalScoreCount) : null,
-      weakestConcepts,
-      commonMisconceptions,
+      enrolledCount: students.length,
+      sharingStudentsCount: students.filter(student => student.sharingEnabled).length,
+      totalSharedCompletions,
+      classAverageScore: totalSharedCompletions ? Math.round(classScore / totalSharedCompletions) : null,
     },
     students,
   };
 }
+
+export type ClassroomPerformanceOverview = Awaited<ReturnType<typeof getAuthorizedClassroomAnalytics>>;

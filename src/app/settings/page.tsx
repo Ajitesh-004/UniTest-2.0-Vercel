@@ -44,7 +44,7 @@ const FAQ_ITEMS = [
   },
   {
     q: "What can my classroom teacher see when I join a classroom?",
-    a: "Authorized teachers can only view completed assessment scores and topic mastery that you choose to share. Your AI Learning Tutor conversations and private self-practice sessions are never visible to teachers.",
+    a: "Your teacher can see your name on the roster. If you approve sharing, they can see titles, completion dates and scores for assessments you start for that classroom. Tutor conversations, private practice and overall mastery stay private.",
   },
   {
     q: "Can I attach handwritten work or diagrams during an assessment?",
@@ -62,7 +62,7 @@ export default function SettingsPage() {
   const router = useRouter();
   const { toast } = useToast();
   const { preference, setTheme } = useTheme();
-  const { user, authProvider, logout, updateProfile } = useAuth();
+  const { user, logout } = useAuth();
   const { clearLocalWorkspace } = useWorkspace();
 
   // Password update state
@@ -73,8 +73,6 @@ export default function SettingsPage() {
   const [changingPw, setChangingPw] = useState(false);
   const [pwError, setPwError] = useState<string | null>(null);
 
-  // Privacy sharing toggle state
-  const [savingPrivacy, setSavingPrivacy] = useState(false);
 
   // FAQ accordion state
   const [openFaqIdx, setOpenFaqIdx] = useState<number | null>(0);
@@ -156,29 +154,6 @@ export default function SettingsPage() {
       setPwError(err instanceof Error ? err.message : "Password update failed.");
     } finally {
       setChangingPw(false);
-    }
-  };
-
-  const handleToggleClassroomSharing = async (checked: boolean) => {
-    if (!user || savingPrivacy) return;
-    setSavingPrivacy(true);
-    try {
-      await updateProfile({ shareProgressWithClassrooms: checked });
-      toast({
-        title: "Privacy preference saved",
-        description: checked
-          ? "Completed assessments will be shared with your enrolled classrooms."
-          : "New self-practice assessments will remain private.",
-        variant: "success",
-      });
-    } catch (err) {
-      toast({
-        title: "Could not update preference",
-        description: err instanceof Error ? err.message : "Please try again.",
-        variant: "error",
-      });
-    } finally {
-      setSavingPrivacy(false);
     }
   };
 
@@ -325,107 +300,105 @@ export default function SettingsPage() {
                 </div>
               </div>
 
-              {authProvider === "server" && (
-                <form
-                  onSubmit={handlePasswordChange}
-                  noValidate
-                  className="space-y-4 border-t border-slate-200 pt-5 dark:border-slate-800"
-                >
-                  <div className="flex items-center justify-between">
-                    <h3 className="text-sm font-semibold text-slate-900 dark:text-white">
-                      Change Password
-                    </h3>
-                    <button
-                      type="button"
-                      onClick={() => setShowPasswords((s) => !s)}
-                      className="inline-flex items-center gap-1 text-xs font-medium text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white"
-                    >
-                      {showPasswords ? (
-                        <>
-                          <EyeOff className="h-3.5 w-3.5" /> Hide
-                        </>
-                      ) : (
-                        <>
-                          <Eye className="h-3.5 w-3.5" /> Show
-                        </>
-                      )}
-                    </button>
-                  </div>
-
-                  {pwError && (
-                    <div
-                      role="alert"
-                      className="flex items-start gap-2 rounded-lg border border-rose-200 bg-rose-50 p-3 text-xs text-rose-800 dark:border-rose-800 dark:bg-rose-950/50 dark:text-rose-200"
-                    >
-                      <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
-                      <span>{pwError}</span>
-                    </div>
-                  )}
-
-                  <div className="grid gap-3 sm:grid-cols-3">
-                    <div>
-                      <label
-                        htmlFor="settings-cur-pw"
-                        className="block text-xs font-semibold text-slate-700 dark:text-slate-300"
-                      >
-                        Current Password
-                      </label>
-                      <input
-                        id="settings-cur-pw"
-                        type={showPasswords ? "text" : "password"}
-                        autoComplete="current-password"
-                        value={currentPassword}
-                        onChange={(e) => setCurrentPassword(e.target.value)}
-                        className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 dark:border-slate-700 dark:bg-slate-950 dark:text-white"
-                      />
-                    </div>
-                    <div>
-                      <label
-                        htmlFor="settings-new-pw"
-                        className="block text-xs font-semibold text-slate-700 dark:text-slate-300"
-                      >
-                        New Password
-                      </label>
-                      <input
-                        id="settings-new-pw"
-                        type={showPasswords ? "text" : "password"}
-                        autoComplete="new-password"
-                        value={newPassword}
-                        onChange={(e) => setNewPassword(e.target.value)}
-                        className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 dark:border-slate-700 dark:bg-slate-950 dark:text-white"
-                      />
-                    </div>
-                    <div>
-                      <label
-                        htmlFor="settings-conf-pw"
-                        className="block text-xs font-semibold text-slate-700 dark:text-slate-300"
-                      >
-                        Confirm New Password
-                      </label>
-                      <input
-                        id="settings-conf-pw"
-                        type={showPasswords ? "text" : "password"}
-                        autoComplete="new-password"
-                        value={confirmPassword}
-                        onChange={(e) => setConfirmPassword(e.target.value)}
-                        className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 dark:border-slate-700 dark:bg-slate-950 dark:text-white"
-                      />
-                    </div>
-                  </div>
-
-                  <Button
-                    type="submit"
-                    variant="primary"
-                    size="sm"
-                    disabled={changingPw}
+              <form
+                onSubmit={handlePasswordChange}
+                noValidate
+                className="space-y-4 border-t border-slate-200 pt-5 dark:border-slate-800"
+              >
+                <div className="flex items-center justify-between">
+                  <h3 className="text-sm font-semibold text-slate-900 dark:text-white">
+                    Change Password
+                  </h3>
+                  <button
+                    type="button"
+                    onClick={() => setShowPasswords((s) => !s)}
+                    className="inline-flex items-center gap-1 text-xs font-medium text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white"
                   >
-                    {changingPw ? (
-                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                    ) : null}
-                    <span>Update Password</span>
-                  </Button>
-                </form>
-              )}
+                    {showPasswords ? (
+                      <>
+                        <EyeOff className="h-3.5 w-3.5" /> Hide
+                      </>
+                    ) : (
+                      <>
+                        <Eye className="h-3.5 w-3.5" /> Show
+                      </>
+                    )}
+                  </button>
+                </div>
+
+                {pwError && (
+                  <div
+                    role="alert"
+                    className="flex items-start gap-2 rounded-lg border border-rose-200 bg-rose-50 p-3 text-xs text-rose-800 dark:border-rose-800 dark:bg-rose-950/50 dark:text-rose-200"
+                  >
+                    <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
+                    <span>{pwError}</span>
+                  </div>
+                )}
+
+                <div className="grid gap-3 sm:grid-cols-3">
+                  <div>
+                    <label
+                      htmlFor="settings-cur-pw"
+                      className="block text-xs font-semibold text-slate-700 dark:text-slate-300"
+                    >
+                      Current Password
+                    </label>
+                    <input
+                      id="settings-cur-pw"
+                      type={showPasswords ? "text" : "password"}
+                      autoComplete="current-password"
+                      value={currentPassword}
+                      onChange={(e) => setCurrentPassword(e.target.value)}
+                      className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 dark:border-slate-700 dark:bg-slate-950 dark:text-white"
+                    />
+                  </div>
+                  <div>
+                    <label
+                      htmlFor="settings-new-pw"
+                      className="block text-xs font-semibold text-slate-700 dark:text-slate-300"
+                    >
+                      New Password
+                    </label>
+                    <input
+                      id="settings-new-pw"
+                      type={showPasswords ? "text" : "password"}
+                      autoComplete="new-password"
+                      value={newPassword}
+                      onChange={(e) => setNewPassword(e.target.value)}
+                      className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 dark:border-slate-700 dark:bg-slate-950 dark:text-white"
+                    />
+                  </div>
+                  <div>
+                    <label
+                      htmlFor="settings-conf-pw"
+                      className="block text-xs font-semibold text-slate-700 dark:text-slate-300"
+                    >
+                      Confirm New Password
+                    </label>
+                    <input
+                      id="settings-conf-pw"
+                      type={showPasswords ? "text" : "password"}
+                      autoComplete="new-password"
+                      value={confirmPassword}
+                      onChange={(e) => setConfirmPassword(e.target.value)}
+                      className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 dark:border-slate-700 dark:bg-slate-950 dark:text-white"
+                    />
+                  </div>
+                </div>
+
+                <Button
+                  type="submit"
+                  variant="primary"
+                  size="sm"
+                  disabled={changingPw}
+                >
+                  {changingPw ? (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  ) : null}
+                  <span>Update Password</span>
+                </Button>
+              </form>
             </div>
           ) : (
             <div className="mt-4 flex flex-col justify-between gap-4 rounded-xl border border-slate-200 bg-slate-50/70 p-4 dark:border-slate-800 dark:bg-slate-900/60 sm:flex-row sm:items-center">
@@ -466,26 +439,6 @@ export default function SettingsPage() {
           </p>
 
           <div className="mt-4 space-y-4">
-            {user && user.role === "student" && (
-              <label className="flex items-start justify-between gap-4 rounded-xl border border-slate-200 bg-slate-50/70 p-4 dark:border-slate-800 dark:bg-slate-900/60">
-                <div>
-                  <div className="text-sm font-semibold text-slate-900 dark:text-white">
-                    Share completed assessments with enrolled classrooms
-                  </div>
-                  <p className="mt-0.5 text-xs leading-relaxed text-slate-600 dark:text-slate-400">
-                    When enabled, teachers of classrooms you have joined can view your shared assessment scores and topic mastery. AI Learning Tutor chats are always private.
-                  </p>
-                </div>
-                <input
-                  type="checkbox"
-                  checked={user.shareProgressWithClassrooms}
-                  disabled={savingPrivacy}
-                  onChange={(e) => handleToggleClassroomSharing(e.target.checked)}
-                  className="mt-1 h-4 w-4 shrink-0 rounded accent-indigo-600"
-                />
-              </label>
-            )}
-
             <div className="rounded-xl border border-slate-200 bg-white p-4 text-xs leading-relaxed text-slate-600 dark:border-slate-800 dark:bg-slate-950/60 dark:text-slate-400">
               {user?.role === "teacher" ? (
                 <p>
@@ -493,14 +446,14 @@ export default function SettingsPage() {
                 </p>
               ) : (
                 <p>
-                  You can review or leave any enrolled classroom at any time from{" "}
+                  You can grant or withdraw consent for each classroom, or leave it from{" "}
                   <Link
                     href="/classrooms"
                     className="font-semibold text-indigo-600 hover:underline dark:text-indigo-400"
                   >
                     My Classrooms
                   </Link>
-                  . Leaving a classroom immediately revokes teacher access to your shared progress.
+                  . Withdrawing consent or leaving revokes teacher access to your shared progress.
                 </p>
               )}
             </div>

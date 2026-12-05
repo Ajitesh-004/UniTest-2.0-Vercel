@@ -6,11 +6,9 @@ import {
   AlertTriangle,
   Check,
   Copy,
-  HelpCircle,
   Loader2,
   PlusCircle,
   ShieldAlert,
-  Target,
   Users,
 } from "lucide-react";
 import { AppShell } from "@/components/layout/AppShell";
@@ -20,13 +18,10 @@ import { useWorkspace } from "@/components/providers/WorkspaceProvider";
 import {
   Button,
   Card,
-  MasteryBadge,
   Skeleton,
 } from "@/components/ui/Primitives";
 import type { ClassroomPerformanceOverview } from "@/lib/classrooms/service";
 import { cn } from "@/lib/utils";
-
-const detailCache = new Map<string, ClassroomPerformanceOverview>();
 
 export default function EducatorClassroomsPage() {
   const { user, authLoading } = useAuth();
@@ -38,9 +33,13 @@ export default function EducatorClassroomsPage() {
   } = useWorkspace();
 
   const [selectedId, setSelectedId] = useState<string | null>(null);
-  const [analytics, setAnalytics] =
+  const [loadedAnalytics, setAnalytics] =
     useState<ClassroomPerformanceOverview | null>(null);
   const [loadingDetail, setLoadingDetail] = useState(false);
+
+  const analytics = loadedAnalytics?.classroom.id === selectedId &&
+    loadedAnalytics?.classroom.teacherId === user?.uid ? loadedAnalytics : null;
+  const [detailError, setDetailError] = useState<string | null>(null);
 
   const [name, setName] = useState("");
   const [subject, setSubject] = useState("Computer Science");
@@ -62,35 +61,41 @@ export default function EducatorClassroomsPage() {
   }, [classrooms, selectedId]);
 
   useEffect(() => {
-    if (!selectedId || !user?.teacherVerified) {
-      setAnalytics(null);
-      return;
-    }
-    const cached = detailCache.get(selectedId);
-    if (cached) {
-      setAnalytics(cached);
-    } else {
-      setLoadingDetail(true);
-    }
+    setAnalytics(null);
+    setDetailError(null);
+    if (!selectedId || user?.role !== "teacher" || !user.emailVerified) return;
 
-    let active = true;
-    fetch(`/api/classrooms/${encodeURIComponent(selectedId)}`, {
-      cache: "no-store",
-    })
-      .then((r) => r.json().then((d) => ({ ok: r.ok, d })))
-      .then(({ ok, d }) => {
-        if (active && ok) {
-          detailCache.set(selectedId, d as ClassroomPerformanceOverview);
-          setAnalytics(d as ClassroomPerformanceOverview);
+    let request: AbortController | undefined;
+    const refreshDetail = async () => {
+      request?.abort();
+      const controller = new AbortController();
+      request = controller;
+      setAnalytics(null);
+      setDetailError(null);
+      setLoadingDetail(true);
+      try {
+        const response = await fetch(`/api/classrooms/${encodeURIComponent(selectedId)}`, {
+          cache: "no-store",
+          signal: controller.signal,
+        });
+        const data = await response.json();
+        if (!response.ok) throw new Error(data.error || "Could not load classroom analytics.");
+        if (!controller.signal.aborted) setAnalytics(data as ClassroomPerformanceOverview);
+      } catch (error) {
+        if (!controller.signal.aborted) {
+          setDetailError(error instanceof Error ? error.message : "Could not load classroom analytics.");
         }
-      })
-      .finally(() => {
-        if (active) setLoadingDetail(false);
-      });
-    return () => {
-      active = false;
+      } finally {
+        if (!controller.signal.aborted) setLoadingDetail(false);
+      }
     };
-  }, [selectedId, user?.teacherVerified]);
+    void refreshDetail();
+    window.addEventListener("focus", refreshDetail);
+    return () => {
+      request?.abort();
+      window.removeEventListener("focus", refreshDetail);
+    };
+  }, [selectedId, user?.uid, user?.role, user?.emailVerified]);
 
   if (authLoading || (!classroomsLoaded && classrooms.length === 0)) {
     return (
@@ -100,26 +105,25 @@ export default function EducatorClassroomsPage() {
     );
   }
 
-  // Unverified Educator Gate
-  if (user && user.role === "teacher" && !user.teacherVerified) {
+  // Require a verified email for classroom management
+  if (user && user.role === "teacher" && !user.emailVerified) {
     return (
       <AppShell
         title="Classrooms & Student Performance"
-        subtitle="Educator verification is required before managing student groups"
+        subtitle="Verify your email to manage classrooms"
       >
         <Card className="border-amber-200 bg-amber-50/40 p-8 text-center dark:border-amber-800/70 dark:bg-amber-950/20">
           <ShieldAlert className="mx-auto h-10 w-10 text-amber-500" />
           <h2 className="mt-3 text-lg font-bold text-slate-900 dark:text-white">
-            Verify Your Educator Account to Unlock Classrooms
+            Verify Your Email to Manage Classrooms
           </h2>
           <p className="mx-auto mt-2 max-w-lg text-sm leading-relaxed text-slate-600 dark:text-slate-300">
-            To protect student academic privacy, teacher accounts must complete educator
-            verification before creating classrooms or viewing enrolled student results.
+            Verify your email before creating classrooms or viewing student results shared with you.
           </p>
           <div className="mt-6">
             <Link href="/profile">
               <Button variant="teal" size="lg">
-                Verify Educator Account on Profile →
+                Verify Email on Profile →
               </Button>
             </Link>
           </div>
@@ -326,6 +330,8 @@ export default function EducatorClassroomsPage() {
                 performance trends.
               </p>
             </Card>
+          ) : detailError ? (
+            <Card className="p-6"><p role="alert" className="text-sm">{detailError}</p></Card>
           ) : loadingDetail || !analytics ? (
             <Skeleton className="h-80 w-full" />
           ) : (
@@ -362,61 +368,6 @@ export default function EducatorClassroomsPage() {
                 </Card>
               </div>
 
-              {/* Class-Wide Weak Concepts & Common Misconceptions */}
-              <div className="grid gap-4 md:grid-cols-2">
-                <Card className="p-5">
-                  <div className="flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-amber-700 dark:text-amber-400">
-                    <Target className="h-4 w-4" />
-                    <span>Class-Wide Weak Concepts</span>
-                  </div>
-                  {analytics.summary.weakestConcepts.length === 0 ? (
-                    <p className="mt-3 text-xs text-slate-500 dark:text-slate-400">
-                      Appears once enrolled students complete shared assessments.
-                    </p>
-                  ) : (
-                    <div className="mt-3 space-y-2">
-                      {analytics.summary.weakestConcepts.map((wc) => (
-                        <div
-                          key={wc.concept}
-                          className="flex items-center justify-between rounded-lg border border-slate-200 px-3 py-2 text-xs dark:border-slate-800"
-                        >
-                          <span className="truncate pr-2 font-medium">
-                            {wc.concept}
-                          </span>
-                          <span className="font-mono font-semibold text-amber-600 dark:text-amber-400">
-                            Avg {wc.avgScore}% ({wc.studentCount} student
-                            {wc.studentCount === 1 ? "" : "s"})
-                          </span>
-                        </div>
-                      ))}
-                    </div>
-                  )}
-                </Card>
-
-                <Card className="p-5">
-                  <div className="flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-rose-700 dark:text-rose-400">
-                    <HelpCircle className="h-4 w-4" />
-                    <span>Common Class Misconceptions</span>
-                  </div>
-                  {analytics.summary.commonMisconceptions.length === 0 ? (
-                    <p className="mt-3 text-xs text-slate-500 dark:text-slate-400">
-                      No recurring misconceptions flagged yet.
-                    </p>
-                  ) : (
-                    <ul className="mt-3 space-y-2 text-xs leading-relaxed text-slate-700 dark:text-slate-300">
-                      {analytics.summary.commonMisconceptions.map((cm, idx) => (
-                        <li key={idx}>
-                          • {cm.misconception}{" "}
-                          <span className="font-mono text-[11px] text-rose-600 dark:text-rose-400">
-                            ({cm.occurrences}x)
-                          </span>
-                        </li>
-                      ))}
-                    </ul>
-                  )}
-                </Card>
-              </div>
-
               {/* Enrolled Student Roster & Shared Academic Progress */}
               <Card className="p-6">
                 <h3 className="text-base font-bold text-slate-900 dark:text-white">
@@ -443,7 +394,7 @@ export default function EducatorClassroomsPage() {
                               {st.studentName}
                             </div>
                             <div className="text-xs text-slate-500 dark:text-slate-400">
-                              {st.studentEmail} · Joined{" "}
+                              Joined{" "}
                               {new Date(st.joinedAt).toLocaleDateString()}
                             </div>
                           </div>
@@ -462,35 +413,14 @@ export default function EducatorClassroomsPage() {
                             </div>
                           ) : (
                             <span className="inline-flex items-center gap-1 rounded-md border border-slate-300 px-2 py-0.5 text-[11px] text-slate-600 dark:border-slate-700 dark:text-slate-400">
-                              <AlertTriangle className="h-3 w-3" /> Sharing Paused by Student
+                              <AlertTriangle className="h-3 w-3" /> Sharing off
                             </span>
                           )}
                         </div>
 
-                        {st.sharingEnabled && st.topMastery.length > 0 && (
-                          <div className="mt-3 flex flex-wrap gap-1.5">
-                            {st.topMastery.slice(0, 5).map((m) => (
-                              <div
-                                key={m.concept}
-                                className="inline-flex items-center gap-1.5 rounded-md border border-slate-200 bg-white px-2 py-0.5 text-[11px] dark:border-slate-800 dark:bg-slate-950"
-                              >
-                                <span className="truncate max-w-[140px]">
-                                  {m.concept}
-                                </span>
-                                <MasteryBadge
-                                  status={m.status}
-                                  score={m.masteryScore}
-                                />
-                              </div>
-                            ))}
-                          </div>
-                        )}
-
-                        {st.sharingEnabled && st.recentResults.length > 0 && (
+                        {st.recentResults.length > 0 && (
                           <div className="mt-3 border-t border-slate-200 pt-2.5 text-xs dark:border-slate-800">
-                            <span className="font-semibold text-slate-700 dark:text-slate-300">
-                              Recent Shared Submissions:
-                            </span>
+                            <span className="font-semibold text-slate-700 dark:text-slate-300">Recent shared submissions</span>
                             <div className="mt-1.5 space-y-1">
                               {st.recentResults.slice(0, 3).map((r) => (
                                 <div

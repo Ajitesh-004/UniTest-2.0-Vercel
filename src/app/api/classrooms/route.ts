@@ -5,7 +5,7 @@ import {
   requireAuthenticatedUser,
   requireVerifiedTeacher,
 } from "@/lib/auth/service";
-import { createClassroomForTeacher } from "@/lib/classrooms/service";
+import { assertClassroomTeacher, createClassroomForTeacher } from "@/lib/classrooms/service";
 import { DatabaseConfigError, getDatabaseAdapter } from "@/lib/db/adapter";
 import {
   CsrfValidationError,
@@ -23,6 +23,7 @@ export async function GET() {
     const db = getDatabaseAdapter();
 
     if (user.role === "teacher") {
+      assertClassroomTeacher(user);
       const classrooms = await db.listTeacherClassrooms(user.uid);
       return NextResponse.json({ classrooms }, { status: 200 });
     }

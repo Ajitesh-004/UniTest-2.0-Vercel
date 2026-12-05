@@ -9,10 +9,6 @@ import React, {
   useRef,
   useState,
 } from "react";
-import {
-  getFirebaseBrowserAuth,
-  isFirebaseClientConfigured,
-} from "@/lib/auth/firebase-client";
 import type { AccountRole, UserProfile } from "@/lib/schemas";
 import { clearLegacyWorkspaceCache, clearSessionDrafts, SIGN_OUT_CHANNEL } from "@/lib/assessments/workspace-browser";
 
@@ -21,7 +17,6 @@ interface SignupClientPayload {
   email: string;
   password: string;
   role: AccountRole;
-  teacherApprovalCode?: string;
   institution?: string;
   academicLevel?: string;
   department?: string;
@@ -31,7 +26,6 @@ interface SignupClientPayload {
 interface AuthContextValue {
   user: UserProfile | null;
   authLoading: boolean;
-  authProvider: "firebase" | "server";
   emailDeliveryConfigured: boolean;
   refreshUser: () => Promise<UserProfile | null>;
   signup: (
@@ -59,7 +53,6 @@ const AuthContext = createContext<AuthContextValue | null>(null);
 export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [user, setUser] = useState<UserProfile | null>(null);
   const [authLoading, setAuthLoading] = useState(true);
-  const [authProvider, setAuthProvider] = useState<"firebase" | "server">("server");
   const [emailDeliveryConfigured, setEmailDeliveryConfigured] = useState(false);
   const inflightRefreshRef = useRef<Promise<UserProfile | null> | null>(null);
   const authEpoch = useRef(0);
@@ -98,9 +91,6 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         }
         const data = await res.json();
         if (epoch !== authEpoch.current) return null;
-        if (data.authProvider === "firebase" || data.authProvider === "server") {
-          setAuthProvider(data.authProvider);
-        }
         if (typeof data.emailDeliveryConfigured === "boolean") {
           setEmailDeliveryConfigured(data.emailDeliveryConfigured);
         }
@@ -141,30 +131,10 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
   const signup = useCallback(
     async (payload: SignupClientPayload): Promise<UserProfile> => {
-      let firebaseIdToken: string | undefined;
-
-      if (authProvider === "firebase" && isFirebaseClientConfigured()) {
-        const fbAuth = await getFirebaseBrowserAuth();
-        if (fbAuth) {
-          const { createUserWithEmailAndPassword, sendEmailVerification } =
-            await import("firebase/auth");
-          const cred = await createUserWithEmailAndPassword(
-            fbAuth,
-            payload.email.trim(),
-            payload.password
-          );
-          await sendEmailVerification(cred.user).catch(() => {});
-          firebaseIdToken = await cred.user.getIdToken();
-        }
-      }
-
       const res = await fetch("/api/auth/signup", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          ...payload,
-          ...(firebaseIdToken ? { firebaseIdToken } : {}),
-        }),
+        body: JSON.stringify(payload),
       });
       const data = await res.json();
       if (!res.ok) {
@@ -179,34 +149,15 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         _initialEmailSent: Boolean(data.emailSent),
       });
     },
-    [authProvider]
+    []
   );
 
   const login = useCallback(
     async (email: string, password: string): Promise<UserProfile> => {
-      let firebaseIdToken: string | undefined;
-
-      if (authProvider === "firebase" && isFirebaseClientConfigured()) {
-        const fbAuth = await getFirebaseBrowserAuth();
-        if (fbAuth) {
-          const { signInWithEmailAndPassword } = await import("firebase/auth");
-          const cred = await signInWithEmailAndPassword(
-            fbAuth,
-            email.trim(),
-            password
-          );
-          firebaseIdToken = await cred.user.getIdToken();
-        }
-      }
-
       const res = await fetch("/api/auth/login", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          email,
-          password,
-          ...(firebaseIdToken ? { firebaseIdToken } : {}),
-        }),
+        body: JSON.stringify({ email, password }),
       });
       const data = await res.json();
       if (!res.ok) {
@@ -215,7 +166,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       setUser(data.user);
       return data.user as UserProfile;
     },
-    [authProvider]
+    []
   );
 
   const logout = useCallback(async () => {
@@ -223,14 +174,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     if (!res.ok) throw new Error("Sign-out failed. Please try again.");
     clearSignedOutState();
     channelRef.current?.postMessage("signed-out");
-    if (authProvider === "firebase" && isFirebaseClientConfigured()) {
-      const fbAuth = await getFirebaseBrowserAuth().catch(() => null);
-      if (fbAuth) {
-        const { signOut } = await import("firebase/auth");
-        await signOut(fbAuth).catch(() => {});
-      }
-    }
-  }, [authProvider, clearSignedOutState]);
+  }, [clearSignedOutState]);
 
   const updateProfile = useCallback(
     async (
@@ -265,7 +209,6 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     () => ({
       user,
       authLoading,
-      authProvider,
       emailDeliveryConfigured,
       refreshUser,
       signup,
@@ -276,7 +219,6 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     [
       user,
       authLoading,
-      authProvider,
       emailDeliveryConfigured,
       refreshUser,
       signup,

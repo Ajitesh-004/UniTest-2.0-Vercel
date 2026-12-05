@@ -57,23 +57,31 @@ describe("Production security boundaries", () => {
     await expect(enforceDistributedRateLimit("ai_gen:another", 12)).rejects.toMatchObject({ statusCode: 503 });
   });
 
-  it("keeps untrusted HTML and automatic remote images out of rendered tutor messages", () => {
+  it("renders tutor math, tables and code while blocking unsafe markup and trusted math commands", () => {
     const content = [
       "<iframe title=\"untrusted\" src=\"https://example.invalid\"></iframe>",
       "[Unsafe](javascript:fixture)",
       "![Diagram](https://example.invalid/tracker.png)",
       "## Chapter",
       "$x^2$",
+      "$$\ny = x^2\n$$",
+      "| Variable | Value |\n| --- | --- |\n| x | 2 |",
+      String.raw`$\href{https://example.invalid/math-link}{math link}$`,
       "```js\nconst x = 2;\n```",
     ].join("\n\n");
     const html = renderToStaticMarkup(createElement(MarkdownRenderer, { content }));
     expect(html).not.toMatch(/<(iframe|script|img)\b/i);
     expect(html).not.toContain('href="javascript:');
+    expect(html).not.toContain('href="https://example.invalid/math-link"');
     expect(html).toContain('href="https://example.invalid/tracker.png"');
     expect(html).toContain("noopener noreferrer");
     expect(html).toContain("Chapter");
-    expect(html).toContain("katex");
-    expect(html).toContain("<pre");
+    const inline = /<p(?:\s[^>]*)?><span class="katex">[\s\S]*?<\/p>/.exec(html)?.[0];
+    expect(inline).toContain(">x^2</annotation>");
+    expect(html).toContain('class="katex-display"');
+    expect(html).toContain("<table");
+    expect(html).toContain("Variable");
+    expect(html).toContain('<pre tabindex="0" aria-label="Code block"');
   });
 
   it("delivers no-store headers for private APIs and recovery pages", async () => {
