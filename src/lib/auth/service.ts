@@ -2,6 +2,8 @@ import "server-only";
 import crypto from "node:crypto";
 import { cookies } from "next/headers";
 import { AUTH_CONFIG } from "@/config";
+import { AuthError } from "./error";
+export { AuthError } from "./error";
 import {
   generateNumericCode,
   generateOpaqueToken,
@@ -12,7 +14,7 @@ import {
   verifySessionCookieValue,
 } from "@/lib/auth/crypto";
 import { getDatabaseAdapter, resolveDatabaseProvider, type StoredAuthSession } from "@/lib/db/adapter";
-import { PostgresUniqueViolationError } from "@/lib/db/postgres-adapter";
+import { PostgresDatabaseAdapter, PostgresUniqueViolationError } from "@/lib/db/postgres-adapter";
 import {
   isEmailDeliveryConfigured,
   sendAccountVerificationEmail,
@@ -35,17 +37,6 @@ import { createId } from "@/lib/utils";
  *   SHA-256 hashes, expire strictly, are single-use, enforce brute-force & resend cooldown limits,
  *   and are NEVER returned in API responses or logs.
  */
-
-export class AuthError extends Error {
-  public readonly statusCode: number;
-  public readonly code: string;
-  constructor(message: string, statusCode = 401, code = "UNAUTHORIZED") {
-    super(message);
-    this.name = "AuthError";
-    this.statusCode = statusCode;
-    this.code = code;
-  }
-}
 
 function timingSafeHexEquals(hexA: string, hexB: string): boolean {
   if (hexA.length !== hexB.length) return false;
@@ -296,10 +287,10 @@ export async function resolveUserFromCookieValue(
   if (!claims) return null;
 
   const db = getDatabaseAdapter();
-  const [session, user] = await Promise.all([
-    db.getSession(claims.sid),
-    db.getUserById(claims.uid),
-  ]);
+  const pair = db instanceof PostgresDatabaseAdapter
+    ? await db.getSessionWithUser(claims.sid, claims.uid)
+    : await Promise.all([db.getSession(claims.sid), db.getUserById(claims.uid)]).then(([session, user]) => ({ session, user }));
+  const { session, user } = pair ?? {};
 
   if (!session || session.revokedAt || !user ||
       session.uid !== claims.uid || session.provider !== claims.provider) return null;

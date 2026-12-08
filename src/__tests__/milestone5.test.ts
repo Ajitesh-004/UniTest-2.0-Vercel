@@ -492,6 +492,22 @@ describe("Milestone 5 — Public Gemini API Protection, CSRF, Spoof-Resistant Ra
     }
   });
 
+  it("revokes the cookie on same-origin logout and keeps a later account independent", async () => {
+    const first = await registerUserAccount({ fullName: "First fixture student", email: "logout-first@example.test",
+      password: `Fixture-${crypto.randomUUID()}!`, role: "student" });
+    const second = await registerUserAccount({ fullName: "Second fixture student", email: "logout-second@example.test",
+      password: `Fixture-${crypto.randomUUID()}!`, role: "student" });
+    mockedCookieHeaderValue = first.sessionCookieValue;
+    const response = await logoutPost(new Request("http://localhost:3000/api/auth/logout", {
+      method: "POST", headers: { Origin: "http://localhost:3000", "Sec-Fetch-Site": "same-origin" },
+    }));
+    expect(response.status).toBe(200);
+    expect(response.headers.get("cache-control")).toBe("private, no-store");
+    expect(response.headers.get("set-cookie")).toContain("Max-Age=0");
+    expect(await resolveUserFromCookieValue(first.sessionCookieValue)).toBeNull();
+    expect((await resolveUserFromCookieValue(second.sessionCookieValue))?.user.uid).toBe(second.user.uid);
+  });
+
   it("rejects cross-site CSRF requests (403) and defeats client-prepended X-Forwarded-For rate-limit spoofing", async () => {
     const crossSiteReq = new Request("http://localhost:3000/api/auth/logout", {
       method: "POST",

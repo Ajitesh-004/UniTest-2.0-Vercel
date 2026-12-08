@@ -65,6 +65,7 @@ const STANDALONE_PATHS = new Set([
   "/forgot-password",
   "/reset-password",
   "/verify-email",
+  "/assigned-exams",
 ]);
 
 const TEACHER_ONLY_PATHS = [

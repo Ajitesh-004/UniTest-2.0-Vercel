@@ -2,6 +2,8 @@ import "server-only";
 import crypto from "node:crypto";
 import { AuthError } from "@/lib/auth/service";
 import { getDatabaseAdapter } from "@/lib/db/adapter";
+import { PostgresDatabaseAdapter } from "@/lib/db/postgres-adapter";
+import { sharedPracticeSummary } from "./practice-history";
 import type {
   AssessmentResult,
   Classroom,
@@ -175,6 +177,9 @@ export async function authorizeClassroomAssessment(student: UserProfile, classro
 export async function getAuthorizedClassroomAnalytics(teacher: UserProfile, classroomId: string) {
   assertClassroomTeacher(teacher);
   const db = getDatabaseAdapter();
+  if (db instanceof PostgresDatabaseAdapter) {
+    return db.withExamStudentTransaction(tx => sharedPracticeSummary(tx, teacher.uid, classroomId));
+  }
   const classroom = await db.getClassroomById(classroomId);
   if (!classroom) throw new AuthError("Classroom not found.", 404, "CLASSROOM_NOT_FOUND");
   if (classroom.teacherId !== teacher.uid) {
@@ -245,3 +250,35 @@ export async function getAuthorizedClassroomAnalytics(teacher: UserProfile, clas
 }
 
 export type ClassroomPerformanceOverview = Awaited<ReturnType<typeof getAuthorizedClassroomAnalytics>>;
+
+export async function getLocalSharedPracticeHistory(teacher: UserProfile, query: import("./practice-history").PracticeHistoryQuery) {
+  assertClassroomTeacher(teacher);
+  const db = getDatabaseAdapter();
+  const classroom = await db.getClassroomById(query.classroom);
+  if (!classroom || classroom.teacherId !== teacher.uid) {
+    throw new AuthError("Shared practice history is unavailable.", 404, "CLASSROOM_SHARING_UNAVAILABLE");
+  }
+  const member = (await db.listClassroomEnrollments(classroom.id)).find(row => row.id === query.enrollment);
+  const consent = member ? activeConsent(member) : null;
+  if (!member || !consent || !matchesMembership(member, classroom, member.studentId)) {
+    throw new AuthError("Shared practice history is unavailable.", 404, "CLASSROOM_SHARING_UNAVAILABLE");
+  }
+  const results = (await db.listStudentResults(member.studentId)).filter(result => {
+    const context = result.classroomContext;
+    return result.ownerUserId === member.studentId && result.sharedWithClassroom === true && result.isPreview === false &&
+      result.mode === "student" && context?.classroomId === classroom.id && context.teacherId === teacher.uid &&
+      context.enrollmentId === member.id && context.consentId === consent.id;
+  }).sort((a, b) => b.submittedAt.localeCompare(a.submittedAt) || b.id.localeCompare(a.id));
+  const [current, owner, room] = await Promise.all([
+    db.getEnrollment(classroom.id, member.studentId), db.getUserById(teacher.uid), db.getClassroomById(classroom.id),
+  ]);
+  if (!current || !room || room.teacherId !== teacher.uid || owner?.role !== "teacher" || !owner.emailVerified ||
+      !matchesMembership(current, room, member.studentId) || current.id !== member.id || activeConsent(current)?.id !== consent.id) {
+    throw new AuthError("Sharing permissions changed. Refresh the classroom.", 409, "CLASSROOM_CONSENT_CHANGED");
+  }
+  const start = (query.page - 1) * 10;
+  return { page: query.page, hasMore: query.page < 100 && results.length > start + 10,
+    results: results.slice(start, start + 10).map(r => ({
+      id: r.id, title: r.assessmentTitle, percentage: r.percentage, submittedAt: r.submittedAt,
+    })) };
+}

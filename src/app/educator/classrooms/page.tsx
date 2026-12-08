@@ -12,6 +12,7 @@ import {
   Users,
 } from "lucide-react";
 import { AppShell } from "@/components/layout/AppShell";
+import { SharedPracticeHistory, TeacherExaminations } from "@/components/exams/TeacherExaminations";
 import { useAuth } from "@/components/providers/AuthProvider";
 import { useToast } from "@/components/providers/ToastProvider";
 import { useWorkspace } from "@/components/providers/WorkspaceProvider";
@@ -322,6 +323,7 @@ export default function EducatorClassroomsPage() {
 
         {/* Right Column: Selected Classroom Performance Overview & Students */}
         <div className="space-y-6 lg:col-span-8">
+          <TeacherExaminations key={user?.uid} classrooms={classrooms} />
           {!selectedId ? (
             <Card className="p-10 text-center">
               <Users className="mx-auto h-10 w-10 text-slate-400" />
@@ -418,6 +420,7 @@ export default function EducatorClassroomsPage() {
                           )}
                         </div>
 
+                        {st.sharingEnabled && <SharedPracticeHistory classroomId={analytics.classroom.id} enrollmentId={st.studentId} />}
                         {st.recentResults.length > 0 && (
                           <div className="mt-3 border-t border-slate-200 pt-2.5 text-xs dark:border-slate-800">
                             <span className="font-semibold text-slate-700 dark:text-slate-300">Recent shared submissions</span>

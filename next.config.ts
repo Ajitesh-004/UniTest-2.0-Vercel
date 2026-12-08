@@ -43,7 +43,11 @@ const securityHeaders = [
 
 const nextConfig: NextConfig = {
   // The Docker image consumes standalone output. Vercel packages the Next.js routes directly.
-  output: process.env.VERCEL === "1" ? undefined : "standalone",
+  output: process.env.VERCEL === "1" || process.env.UNITEST_EXAM_FIXTURE_BUILD === "1" ? undefined : "standalone",
+  env: {
+    UNITEST_EXAM_FIXTURE_BUILD: process.env.UNITEST_EXAM_FIXTURE_BUILD === "1" &&
+      !process.env.VERCEL && !process.env.VERCEL_ENV && !process.env.K_SERVICE ? "1" : "0",
+  },
   reactStrictMode: true,
   poweredByHeader: false,
   serverExternalPackages: [
@@ -99,6 +103,13 @@ const nextConfig: NextConfig = {
             key: "Cache-Control",
             value: "private, no-store, no-transform",
           },
+          { key: "Vercel-CDN-Cache-Control", value: "no-store" },
+        ],
+      },
+      {
+        source: "/assigned-exams/:path*",
+        headers: [
+          { key: "Cache-Control", value: "private, no-store" },
           { key: "Vercel-CDN-Cache-Control", value: "no-store" },
         ],
       },

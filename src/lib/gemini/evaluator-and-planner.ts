@@ -182,10 +182,10 @@ function invalidGrades(): GeminiServiceError {
 }
 
 async function evaluateAttemptedSubjectiveItems(
-  assessment: Assessment,
   items: { question: Question; answer: StudentAnswerInput }[],
   signal?: AbortSignal,
-  deadlineAt?: number
+  deadlineAt?: number,
+  strictMarks = false,
 ): Promise<Map<string, QuestionEvaluation>> {
   const resultMap = new Map<string, QuestionEvaluation>();
   if (items.length === 0) return resultMap;
@@ -256,7 +256,7 @@ RULES:
 
   for (const { question, answer } of items) {
     const found = evaluationsById.get(question.id);
-    if (!found) throw invalidGrades();
+    if (!found || (strictMarks && (found.marksAwarded < 0 || found.marksAwarded > question.maxMarks))) throw invalidGrades();
     const clampedMarks = Math.max(
       0,
       Math.min(question.maxMarks, Number(found.marksAwarded.toFixed(2)))
@@ -289,22 +289,19 @@ RULES:
   return resultMap;
 }
 
-export async function evaluateSubmissionAndPlanAdaptiveLoop(params: {
-  assessment: Assessment;
-  answers: StudentAnswerInput[];
-  durationTakenSeconds: number;
-  existingMasteryProfile: ConceptMasteryRecord[];
-}, signal?: AbortSignal, deadlineAt?: number): Promise<AssessmentResult> {
+export async function gradeAssessmentQuestions(
+  questions: Question[], answers: StudentAnswerInput[], signal?: AbortSignal, deadlineAt?: number, strictMarks = false
+): Promise<QuestionEvaluation[]> {
   throwIfGeminiCancelled(signal, deadlineAt);
   const answerByQuestionId = new Map<string, StudentAnswerInput>();
-  for (const ans of params.answers) {
+  for (const ans of answers) {
     answerByQuestionId.set(ans.questionId, ans);
   }
 
   const objectiveEvaluations = new Map<string, QuestionEvaluation>();
   const subjectiveToGrade: { question: Question; answer: StudentAnswerInput }[] = [];
 
-  for (const question of params.assessment.questions) {
+  for (const question of questions) {
     const ans = answerByQuestionId.get(question.id);
     if (isObjectiveQuestion(question)) {
       objectiveEvaluations.set(question.id, evaluateObjectiveQuestion(question, ans));
@@ -335,19 +332,27 @@ export async function evaluateSubmissionAndPlanAdaptiveLoop(params: {
   }
 
   const subjectiveEvaluations = await evaluateAttemptedSubjectiveItems(
-    params.assessment,
     subjectiveToGrade,
     signal,
-    deadlineAt
+    deadlineAt,
+    strictMarks,
   );
 
   // Assemble ordered evaluations matching question order
-  const orderedEvaluations: QuestionEvaluation[] = params.assessment.questions.map((q) => {
+  return questions.map((q) => {
     const ev = objectiveEvaluations.get(q.id) ?? subjectiveEvaluations.get(q.id);
     if (ev) return ev;
     throw invalidGrades();
   });
+}
 
+export async function evaluateSubmissionAndPlanAdaptiveLoop(params: {
+  assessment: Assessment;
+  answers: StudentAnswerInput[];
+  durationTakenSeconds: number;
+  existingMasteryProfile: ConceptMasteryRecord[];
+}, signal?: AbortSignal, deadlineAt?: number): Promise<AssessmentResult> {
+  const orderedEvaluations = await gradeAssessmentQuestions(params.assessment.questions, params.answers, signal, deadlineAt);
   // Deterministic marks & breakdowns
   const breakdowns = computeAssessmentBreakdowns(orderedEvaluations);
 

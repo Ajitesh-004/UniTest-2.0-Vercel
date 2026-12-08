@@ -1,5 +1,6 @@
 import "server-only";
 import { isIP } from "node:net";
+import { isDisposableExamFixture } from "./exams/publication-gate";
 
 export class AppOriginConfigError extends Error {
   constructor() {
@@ -22,6 +23,7 @@ export function getApplicationOrigin(): string {
   } catch {
     throw new AppOriginConfigError();
   }
+  if (raw === "http://127.0.0.1:3437" && isDisposableExamFixture(url)) return url.origin;
   if (!/^https?:\/\/[^/?#\\]+\/?$/i.test(raw) ||
       url.username || url.password ||
       (url.protocol !== "https:" && (production || preview || !isLoopbackHost(url.hostname)))) {

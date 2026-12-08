@@ -19,6 +19,7 @@ import {
   Target,
 } from "lucide-react";
 import { AppShell } from "@/components/layout/AppShell";
+import { StudentAssignedAssessments } from "@/components/exams/StudentAssignedAssessments";
 import { useWorkspace } from "@/components/providers/WorkspaceProvider";
 import { PwaDashboardBanner } from "@/components/pwa/PwaProvider";
 import {
@@ -125,6 +126,7 @@ export default function StudentDashboardPage() {
       }
     >
       <PwaDashboardBanner />
+      <StudentAssignedAssessments />
       {/* Only displayed when an uncompleted attempt genuinely exists (Issue 5 fixed) */}
       {resumableAssessment && (
         <Card className="mb-6 flex flex-wrap items-center justify-between gap-4 border-indigo-200 bg-indigo-50/50 p-4 dark:border-indigo-800/70 dark:bg-indigo-950/30">

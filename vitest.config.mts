@@ -7,6 +7,7 @@ export default defineConfig({
   test: {
     environment: "node",
     globals: true,
+    setupFiles: process.env.UNITEST_DISPOSABLE_WIRE === "1" ? ["./scripts/fixture-neon-loopback.mjs"] : [],
     include: ["src/**/*.test.ts"],
   },
   resolve: {

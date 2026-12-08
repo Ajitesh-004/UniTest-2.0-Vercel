@@ -4,6 +4,7 @@ import { Pool, neonConfig, type Client, type PoolClient, type QueryResultRow } f
 import { attachDatabasePool } from "@vercel/functions";
 import ws from "ws";
 import { DB_CONFIG } from "@/config";
+import { AuthError } from "@/lib/auth/error";
 import type {
   AssessmentAttemptRecord,
   ConsumeEmailVerificationResult,
@@ -20,6 +21,9 @@ import type {
 } from "@/lib/db/adapter";
 import { credentialAfterFailedEmail, DatabaseConfigError, EvaluationAlreadySavedError } from "@/lib/db/adapter";
 import { logger } from "@/lib/logger";
+import type { ExamPublication } from "@/lib/exams/publication";
+import { ExamPublicationError, listPublishedAssignments, publishAssignment, type ExamTransaction } from "@/lib/exams/publication-store";
+import { ExamStudentError } from "@/lib/exams/student-store";
 import type {
   Assessment,
   AssessmentLifecycleStatus,
@@ -98,7 +102,7 @@ export class PostgresDatabaseAdapter implements DatabaseAdapter {
   private supportsTransactionTimeout = false;
   private readonly connectionString: string;
 
-  constructor(connectionString?: string) {
+  constructor(connectionString?: string, private readonly poolLimit?: number) {
     const resolved = connectionString?.trim() || DB_CONFIG.databaseUrl;
     if (!resolved) {
       const variable = process.env.VERCEL_ENV === "preview" ? "PREVIEW_DATABASE_URL" : "DATABASE_URL";
@@ -114,7 +118,7 @@ export class PostgresDatabaseAdapter implements DatabaseAdapter {
       const onVercel = Boolean(process.env.VERCEL || process.env.VERCEL_ENV);
       this.pool = new Pool({
         connectionString: this.connectionString,
-        max: onVercel ? 4 : 10,
+        max: this.poolLimit ?? (onVercel ? 4 : 10),
         idleTimeoutMillis: onVercel ? 5_000 : 15_000,
         connectionTimeoutMillis: CONNECT_TIMEOUT_MS,
       });
@@ -170,12 +174,16 @@ export class PostgresDatabaseAdapter implements DatabaseAdapter {
     fn: (client: PoolClient) => Promise<T>,
     timeoutMs: number
   ): Promise<T> {
+    const pool = this.getPool();
+    const entered = performance.now();
     let client: PoolClient & Pick<Client, "end">;
     try {
-      client = await this.getPool().connect() as typeof client;
+      client = await pool.connect() as typeof client;
     } catch {
+      logger.warn("db.postgres.acquisition_failed", { durationMs: Math.round(performance.now() - entered) });
       throw new DatabaseConfigError(DATABASE_UNAVAILABLE);
     }
+    const began = performance.now();
 
     // Closing a busy Neon client destroys the socket and settles its active query.
     // A lost COMMIT acknowledgment is ambiguous. The application never retries a write here.
@@ -205,18 +213,27 @@ export class PostgresDatabaseAdapter implements DatabaseAdapter {
           discard = true;
         }
       }
-      if (err instanceof DatabaseConfigError || err instanceof EvaluationAlreadySavedError || isPgUniqueViolation(err)) {
+      if (err instanceof DatabaseConfigError || err instanceof EvaluationAlreadySavedError ||
+          err instanceof ExamPublicationError || err instanceof ExamStudentError || err instanceof AuthError || isPgUniqueViolation(err)) {
         throw err;
       }
       if (isMissingSchema(err)) {
         this.schemaReadyPromise = null;
         throw new DatabaseConfigError(SCHEMA_UNAVAILABLE);
       }
+      const code = typeof err === "object" && err !== null && "code" in err ? err.code : undefined;
+      if (code === "55P03" || code === "57014" || code === "40P01") {
+        logger.warn("db.postgres.transaction_limit", { metadata: { category: code } });
+      }
       throw new DatabaseConfigError(DATABASE_UNAVAILABLE);
     } finally {
       clearTimeout(timer);
       client.removeListener("error", onClientError);
       client.release(discard);
+      if (process.env.UNITEST_DISPOSABLE_WIRE === "1" && process.env.UNITEST_EXAM_BENCH_TRACE === "1" && Math.random() < 0.1) {
+        logger.info("db.postgres.bench_transaction", { durationMs: Math.round(performance.now() - began),
+          metadata: { acquireMs: Math.round(began - entered), total: pool.totalCount, idle: pool.idleCount, waiting: pool.waitingCount } });
+      }
     }
   }
 
@@ -360,6 +377,19 @@ export class PostgresDatabaseAdapter implements DatabaseAdapter {
         ? new Date(row.revoked_at).toISOString()
         : row.data.revokedAt ?? null,
     };
+  }
+
+  async getSessionWithUser(sid: string, uid: string) {
+    await this.ensureSchema();
+    const { rows: [row] } = await this.query<{
+      session: StoredAuthSession; user: UserProfile; revoked_at: Date | string | null;
+    }>(`SELECT s.data AS session, u.data AS "user", s.revoked_at
+      FROM auth_sessions s JOIN users u ON u.uid = s.uid
+      WHERE s.sid = $1 AND s.uid = $2`, [sid, uid]);
+    if (!row) return null;
+    return { user: row.user, session: {
+      ...row.session, revokedAt: row.revoked_at ? new Date(row.revoked_at).toISOString() : row.session.revokedAt ?? null,
+    } };
   }
 
   async saveSession(session: StoredAuthSession): Promise<void> {
@@ -1355,6 +1385,18 @@ export class PostgresDatabaseAdapter implements DatabaseAdapter {
       [userId]
     );
     return res.rows.map((r) => r.data);
+  }
+
+  async publishClassroomAssignment(teacherId: string, input: ExamPublication) {
+    return this.withTransaction(client => publishAssignment(client, teacherId, input));
+  }
+
+  async listClassroomAssignments(teacherId: string) {
+    return this.withTransaction(client => listPublishedAssignments(client, teacherId));
+  }
+
+  async withExamStudentTransaction<T>(operation: (tx: ExamTransaction) => Promise<T>) {
+    return this.withTransaction(operation);
   }
 
   async saveQuestionPaper(teacherId: string, paper: Assessment): Promise<void> {

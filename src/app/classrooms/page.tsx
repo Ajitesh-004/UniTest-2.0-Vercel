@@ -10,6 +10,7 @@ import {
   Users,
 } from "lucide-react";
 import { AppShell } from "@/components/layout/AppShell";
+import { StudentAssignedAssessments } from "@/components/exams/StudentAssignedAssessments";
 import { useAuth } from "@/components/providers/AuthProvider";
 import { useToast } from "@/components/providers/ToastProvider";
 import { useWorkspace } from "@/components/providers/WorkspaceProvider";
@@ -167,6 +168,7 @@ export default function StudentClassroomsPage() {
       title="My Classrooms"
       subtitle="Join learning groups and control which teachers can view your academic progress"
     >
+      <StudentAssignedAssessments />
       <div className="grid gap-6 lg:grid-cols-12">
         <div className="space-y-6 lg:col-span-5">
           <Card className="p-6">

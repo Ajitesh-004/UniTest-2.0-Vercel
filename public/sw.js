@@ -46,7 +46,8 @@ function classifyRequest(request, url) {
   }
 
   // Strictly never intercept API calls, auth endpoints, Gemini streams, or Next data routes
-  if (url.pathname.startsWith("/api/") || url.pathname.startsWith("/_next/data/")) {
+  if (url.pathname.startsWith("/api/") || url.pathname.startsWith("/_next/data/") ||
+      url.pathname === "/assigned-exams" || url.pathname.startsWith("/assigned-exams/")) {
     return "BYPASS";
   }
 

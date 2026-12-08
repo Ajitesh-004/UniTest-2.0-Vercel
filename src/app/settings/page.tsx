@@ -529,8 +529,16 @@ export default function SettingsPage() {
             <h2 className="text-base font-bold">Danger Zone</h2>
           </div>
           <p className="mt-1.5 text-xs leading-relaxed text-slate-600 dark:text-slate-400">
-            Clearing personal workspace data permanently deletes your saved assessments, grading results, mastery records, revision plans, AI tutor chats, and question papers. Your account login, password, and classroom enrollments are preserved.
+            Clearing your workspace permanently deletes practice assessments, attempts and results, including shared practice records. It also deletes mastery records, revision plans, AI Tutor conversations, and editable question papers.
           </p>
+          <p className="mt-2 text-xs text-slate-600 dark:text-slate-400">
+            Published examination snapshots, submissions, grades, attachments, and integrity records are retained. Your login, classroom enrollments, and sharing permissions stay active. Account-level data requests are handled separately.
+          </p>
+          {user?.role === "student" && <p className="mt-2 text-sm">
+            <Link className="underline" href="/classrooms">Classroom sharing settings</Link>
+            {" · "}<Link className="underline" href="/dashboard#assigned-assessments-heading">Assigned Assessments on the dashboard</Link>
+            {" lists examination history and assignment sharing when examinations are available."}
+          </p>}
 
           {!showClearConfirm ? (
             <div className="mt-4">
@@ -551,7 +559,7 @@ export default function SettingsPage() {
                 htmlFor="confirm-clear-input"
                 className="block text-xs font-semibold text-rose-900 dark:text-rose-200"
               >
-                Type <span className="font-mono font-bold">CLEAR</span> to confirm removing workspace session data:
+                Enter <span className="font-mono font-bold">CLEAR</span> to confirm deletion of your personal workspace data.
               </label>
               <input
                 id="confirm-clear-input"

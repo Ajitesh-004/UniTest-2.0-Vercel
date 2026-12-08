@@ -20,6 +20,7 @@ import {
   Trash2,
 } from "lucide-react";
 import { PaperPrintView, type PaperPrintMode } from "@/components/assessment/PaperPrintView";
+import { AssignToClassroom } from "@/components/exams/ClassroomPublication";
 import { AppShell } from "@/components/layout/AppShell";
 import { useToast } from "@/components/providers/ToastProvider";
 import { useWorkspace } from "@/components/providers/WorkspaceProvider";
@@ -406,6 +407,8 @@ export default function PaperEditorPage() {
               </Button>
             </div>
           </div>
+
+          {currentPaper.educatorApproved && <AssignToClassroom key={currentPaper.id} paper={currentPaper} />}
 
           {/* Quality Audit Results Panel */}
           {currentPaper.qualityAudit && (

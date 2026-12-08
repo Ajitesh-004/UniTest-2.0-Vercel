@@ -170,10 +170,14 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   );
 
   const logout = useCallback(async () => {
-    const res = await fetch("/api/auth/logout", { method: "POST" });
+    const res = await fetch("/api/auth/logout", { method: "POST", cache: "no-store" });
     if (!res.ok) throw new Error("Sign-out failed. Please try again.");
     clearSignedOutState();
-    channelRef.current?.postMessage("signed-out");
+    try {
+      channelRef.current?.postMessage("signed-out");
+    } catch {
+      // A closing browser context can lose its channel after server-side sign-out succeeds.
+    }
   }, [clearSignedOutState]);
 
   const updateProfile = useCallback(
