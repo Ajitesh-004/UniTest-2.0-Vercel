@@ -58,6 +58,8 @@ The disposable PostgreSQL wire fixture also withheld four actual commit acknowle
 
 ## Scheduling options
 
+The table below records the earlier options review. The current decision is Vercel-only on-demand processing for a maximum of ten attempts. See [the current activation plan](hosted-examination-activation.md).
+
 | Option | Frequency, reliability and authentication | Capacity and cost implications |
 | --- | --- | --- |
 | Vercel Hobby Cron | Daily with hour-level precision, production deployments only. Hobby is personal and noncommercial. | Unsuitable for a live exam pilot requiring timely finalization and grading. |

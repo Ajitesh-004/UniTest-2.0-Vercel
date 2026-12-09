@@ -9,18 +9,24 @@ import type { ExamTransaction } from "./publication-store";
 import { examAnswerSchema } from "./student-contracts";
 import { readExamSnapshot, type ExamSnapshot } from "./student-store";
 import { recoverySchemaReady } from "./recovery-store";
+import { isObjectiveExamPaper } from "./hosted-config";
 
 const MAX_RUNS = 3;
 export type GradingLease = { attemptId: string; token: string; run: number };
-export async function claimExamGrading(tx: ExamTransaction): Promise<GradingLease | null> {
+export type ExamWorkScope = { assignmentId: string; attemptId?: never } | { attemptId: string; assignmentId?: never };
+
+export async function claimExamGrading(tx: ExamTransaction, scope?: ExamWorkScope, objectiveOnly = false): Promise<GradingLease | null> {
   await tx.query("SELECT pg_advisory_xact_lock(hashtextextended('unitest-exam-grading-claim', 0))");
   const now = await examClock(tx);
   await tx.query(
     `UPDATE exam_grading_jobs SET state = 'needs_review', lease_token = NULL, lease_expires_at = NULL,
           failure_code = 'grading_unavailable'
-        WHERE attempt_id IN (SELECT attempt_id FROM exam_grading_jobs WHERE state = 'running'
-          AND lease_expires_at <= $1 AND run_count >= $2 ORDER BY lease_expires_at LIMIT 12 FOR UPDATE SKIP LOCKED)`,
-    [now, MAX_RUNS],
+        WHERE attempt_id IN (SELECT j.attempt_id FROM exam_grading_jobs j WHERE j.state = 'running'
+          AND j.lease_expires_at <= $1 AND j.run_count >= $2
+          AND ($3::uuid IS NULL OR EXISTS (SELECT FROM exam_attempts a WHERE a.id = j.attempt_id AND a.assignment_id = $3))
+          AND ($4::uuid IS NULL OR j.attempt_id = $4)
+          ORDER BY j.lease_expires_at LIMIT 12 FOR UPDATE OF j SKIP LOCKED)`,
+    [now, MAX_RUNS, scope?.assignmentId ?? null, scope?.attemptId ?? null],
   );
   const token = randomUUID();
   const { rows: [row] } = await tx.query<{ attempt_id: string; run_count: number }>(
@@ -29,11 +35,21 @@ export async function claimExamGrading(tx: ExamTransaction): Promise<GradingLeas
          (j.state IN ('queued', 'retry') AND j.next_run_at <= $1) OR
          (j.state = 'running' AND j.lease_expires_at <= $1))
        AND (SELECT count(*) FROM exam_grading_jobs WHERE state = 'running' AND lease_expires_at > $1) < 2
+       AND ($4::uuid IS NULL OR EXISTS (SELECT FROM exam_attempts a WHERE a.id = j.attempt_id AND a.assignment_id = $4))
+       AND ($5::uuid IS NULL OR j.attempt_id = $5)
+       AND (NOT $6::boolean OR EXISTS (
+         SELECT FROM exam_attempts a JOIN exam_paper_snapshots s ON s.id = a.snapshot_id
+         WHERE a.id = j.attempt_id AND NOT EXISTS (
+           SELECT FROM jsonb_array_elements(s.content->'questions') question
+           WHERE question->>'type' NOT IN ('mcq', 'true_false')
+         )
+       ))
        ORDER BY j.next_run_at, j.attempt_id LIMIT 1 FOR UPDATE SKIP LOCKED
      )
      UPDATE exam_grading_jobs j SET state = 'running', run_count = j.run_count + 1,
        lease_token = $3, lease_expires_at = $1::timestamptz + interval '90 seconds'
-     FROM due WHERE j.attempt_id = due.attempt_id RETURNING j.attempt_id, j.run_count`, [now, MAX_RUNS, token],
+     FROM due WHERE j.attempt_id = due.attempt_id RETURNING j.attempt_id, j.run_count`,
+    [now, MAX_RUNS, token, scope?.assignmentId ?? null, scope?.attemptId ?? null, objectiveOnly],
   );
   return row ? { attemptId: row.attempt_id, token, run: row.run_count } : null;
 }
@@ -105,6 +121,14 @@ export async function gradeExam(
       evaluation: evaluations[index],
     })),
   });
+}
+
+export async function gradeObjectiveExam(input: Awaited<ReturnType<typeof loadExamGradingInput>>) {
+  if (!isObjectiveExamPaper(input.snapshot.questions) || input.attachments.length ||
+      input.answers.some(row => examAnswerSchema.parse(row.value).kind === "text")) {
+    throw new Error("This grading request is limited to objective answers.");
+  }
+  return gradeExam(input);
 }
 
 export async function finishExamGrading(tx: ExamTransaction, lease: GradingLease, grade: ExamGrade | null) {

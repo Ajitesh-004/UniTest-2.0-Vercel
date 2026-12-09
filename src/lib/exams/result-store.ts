@@ -8,6 +8,7 @@ import { integritySchemaReady } from "./integrity-store";
 import { recoverySchemaReady } from "./recovery-store";
 import { currentRetakeConsent } from "./exam-consent-sql";
 import { EXAM_GRADING_RECOVERY_SCHEMA, TEACHER_EXAM_SCHEMA } from "./teacher-contracts";
+import type { ExamWorkScope } from "./grading-worker";
 
 const waitMs = 15 * 60_000;
 type ResultRow = FinalizerRow & {
@@ -122,7 +123,7 @@ function examRevision(grade: ReturnType<typeof restrictedGradeSchema.parse>) {
   }));
 }
 
-export async function projectReleasedExams(tx: ExamTransaction, limit = 12) {
+export async function projectReleasedExams(tx: ExamTransaction, limit = 12, scope?: ExamWorkScope) {
   const { rows: [schema] } = await tx.query<{ ready: boolean }>(
     "SELECT EXISTS (SELECT FROM schema_migrations WHERE version = $1) AS ready", [EXAM_GRADING_RECOVERY_SCHEMA],
   );
@@ -133,7 +134,9 @@ export async function projectReleasedExams(tx: ExamTransaction, limit = 12) {
        FROM exam_results r JOIN exam_attempts x ON x.id = r.attempt_id
        WHERE r.released_at IS NOT NULL AND r.learning_projected_at IS NULL
        ${schema?.ready ? "AND r.projection_failed_at IS NULL" : ""}
-       ORDER BY r.released_at, r.attempt_id LIMIT $1 FOR UPDATE OF r SKIP LOCKED`, [limit],
+       AND ($2::uuid IS NULL OR x.assignment_id = $2) AND ($3::uuid IS NULL OR r.attempt_id = $3)
+       ORDER BY r.released_at, r.attempt_id LIMIT $1 FOR UPDATE OF r SKIP LOCKED`,
+    [limit, scope?.assignmentId ?? null, scope?.attemptId ?? null],
   );
   let processed = 0;
   // Batches lock different result rows, but may update the same projection keys.

@@ -376,7 +376,8 @@ export async function getExamAttempt(tx: ExamTransaction, studentId: string, att
   return attemptView(tx, attempt, await databaseTime(tx), !await integritySchemaReady(tx));
 }
 
-export async function startExamAttempt(tx: ExamTransaction, studentId: string, assignmentId: string, input: AttemptStart, preflightAccepted = false) {
+export async function startExamAttempt(tx: ExamTransaction, studentId: string, assignmentId: string,
+  input: AttemptStart, preflightAccepted = false, hostedAdmission?: { admissionOpen: boolean; maxActive: number }) {
   await studentAccess(tx, studentId, true);
   const integrityRequired = await integritySchemaReady(tx);
   if (integrityRequired && !preflightAccepted) {
@@ -400,9 +401,32 @@ export async function startExamAttempt(tx: ExamTransaction, studentId: string, a
       replayed: true, writerAccepted };
   }
 
+  if (hostedAdmission && !hostedAdmission.admissionOpen) {
+    throw new ExamStudentError("New examination attempts are paused.", 503, "EXAM_ADMISSION_CLOSED");
+  }
+
   const consent = await latestConsent(tx, participation.id);
   if (!consent || consent.id !== input.consentId || !consentMatches(consent, enrollment)) {
     throw new ExamStudentError("Grant current classroom and examination consent before starting.", 403, "EXAM_CONSENT_REQUIRED");
+  }
+
+  if (hostedAdmission) {
+    // Serialize new starts before reading the deadline clock. The next statement
+    // gets a fresh READ COMMITTED snapshot after the previous holder commits.
+    const { rows: [transaction] } = await tx.query<{ isolation: string }>(
+      `SELECT current_setting('transaction_isolation') AS isolation,
+         pg_advisory_xact_lock(hashtextextended('unitest-hosted-exam-admission', 0))`,
+    );
+    if (transaction?.isolation !== "read committed") {
+      throw new ExamStudentError("Examination admission is unavailable.", 503, "EXAM_ADMISSION_UNAVAILABLE");
+    }
+    const { rows: [capacity] } = await tx.query<{ available: boolean }>(
+      "SELECT count(*) < $1::integer AS available FROM exam_attempts WHERE state <> 'finalized'",
+      [hostedAdmission.maxActive],
+    );
+    if (!capacity?.available) {
+      throw new ExamStudentError("The examination pilot is at capacity. Try again shortly.", 503, "EXAM_CAPACITY");
+    }
   }
 
   await tx.query(

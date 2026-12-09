@@ -1,7 +1,15 @@
 import "server-only";
 import { PostgresDatabaseAdapter } from "@/lib/db/postgres-adapter";
+import { isReleaseTestingExamDatabase } from "./hosted-config";
 
 let workerDatabase: PostgresDatabaseAdapter | undefined;
+let hostedWorkerDatabase: PostgresDatabaseAdapter | undefined;
+
+export function getHostedExamWorkerDatabase(env = process.env) {
+  const dsn = env.UNITEST_EXAM_WORKER_DATABASE_URL;
+  if (!dsn || !isReleaseTestingExamDatabase(dsn, "worker")) return null;
+  return hostedWorkerDatabase ??= new PostgresDatabaseAdapter(dsn, 2);
+}
 
 // The worker endpoint checks the hosted gate before reaching this function.
 export function getLocalExamWorkerDatabase(env = process.env) {

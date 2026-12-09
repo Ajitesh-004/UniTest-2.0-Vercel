@@ -1,4 +1,5 @@
 import "server-only";
+import { hostedExamPreview } from "./hosted-config";
 
 function isLoopback(hostname: string) {
   return ["localhost", "127.0.0.1", "[::1]"].includes(hostname);
@@ -18,8 +19,7 @@ export function isDisposableExamFixture(url: URL, env = process.env): boolean {
   }
 }
 
-// Hosted builds cannot activate publication before the assigned-exam protections ship.
-export function examPublicationEnabled(url: string, env = process.env): boolean {
+export function localExamPublicationEnabled(url: string, env = process.env): boolean {
   if (env.VERCEL || env.VERCEL_ENV || env.K_SERVICE ||
       env.UNITEST_LOCAL_EXAM_PUBLICATION !== "1" || env.DB_PROVIDER !== "postgres") return false;
   try {
@@ -31,4 +31,8 @@ export function examPublicationEnabled(url: string, env = process.env): boolean 
   } catch {
     return false;
   }
+}
+
+export function examPublicationEnabled(url: string, env = process.env): boolean {
+  return hostedExamPreview(url, env) !== null || localExamPublicationEnabled(url, env);
 }

@@ -1,7 +1,7 @@
 import { createHash, timingSafeEqual } from "node:crypto";
 import { completionSchemaReady, reconcileDueExams } from "@/lib/exams/finalizer";
 import { claimExamGrading, finishExamGrading, gradeExam, loadExamGradingInput } from "@/lib/exams/grading-worker";
-import { examPublicationEnabled } from "@/lib/exams/publication-gate";
+import { localExamPublicationEnabled } from "@/lib/exams/publication-gate";
 import { projectReleasedExams } from "@/lib/exams/result-store";
 import { examResponse } from "@/lib/exams/student-api";
 import { getLocalExamWorkerDatabase } from "@/lib/exams/worker-database";
@@ -12,7 +12,7 @@ export const maxDuration = 75;
 
 const digest = (value: string) => createHash("sha256").update(value).digest();
 export async function POST(request: Request, context: { params: Promise<{ action: string }> }) {
-  if (!examPublicationEnabled(request.url)) return examResponse({ error: "Not found." }, 404);
+  if (!localExamPublicationEnabled(request.url)) return examResponse({ error: "Not found." }, 404);
   const secret = process.env.UNITEST_LOCAL_EXAM_WORKER_SECRET?.trim();
   if (!secret || secret.length < 32 ||
       !timingSafeEqual(digest(request.headers.get("authorization") ?? ""), digest(`Bearer ${secret}`))) {

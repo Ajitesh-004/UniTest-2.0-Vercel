@@ -6,6 +6,7 @@ import { Modal } from "@/components/ui/Modal";
 import { McqResultAnswers } from "@/components/assessment/McqResultAnswers";
 import { TeacherGradingRetry } from "./TeacherGradingRetry";
 import { TeacherRetakes } from "./TeacherRetakes";
+import { requestExamWork } from "./exam-work-client";
 import { participationLabels, incidentReviewLabels, examConfidentialityNotice, gradingLabels } from "@/lib/exams/teacher-contracts";
 import type { teacherAssignments, teacherExamOverview, teacherSubmissions } from "@/lib/exams/teacher-dashboard-store";
 import type { teacherExamAttempt } from "@/lib/exams/teacher-attempt-store";
@@ -29,7 +30,7 @@ const label = (value: string | null) => value ? labels[value] ?? value.replaceAl
 const date = (value: string | null) => value ? new Date(value).toLocaleString() : "—";
 const mark = (value: number | null) => value ?? "Suppressed";
 
-function useRead<T>(url: string, revision = 0) {
+function useRead<T>(url: string, revision = 0, keepWhileRefreshing = false) {
   const [data, setData] = useState<{ url: string; revision: number; value: T }>();
   const [error, setError] = useState<{ url: string; revision: number; message: string; status: number }>();
   useEffect(() => {
@@ -48,7 +49,7 @@ function useRead<T>(url: string, revision = 0) {
     return () => abort.abort();
   }, [url, revision]);
   return {
-    data: data?.url === url && data.revision === revision ? data.value : undefined,
+    data: data?.url === url && (keepWhileRefreshing || data.revision === revision) ? data.value : undefined,
     error: error?.url === url && error.revision === revision ? error : undefined,
   };
 }
@@ -136,7 +137,36 @@ function AssignmentDetail({ id, changed }: { id: string; changed: () => void }) 
   const [exportStatus, setExportStatus] = useState("");
   const [continuation, setContinuation] = useState<string>();
   const url = `${endpoint}/${id}`;
-  const { data, error } = useRead<Overview>(url, revision);
+  const { data, error } = useRead<Overview>(url, revision, true);
+  const [processing, setProcessing] = useState<"available" | "retry">();
+  useEffect(() => {
+    const controller = new AbortController();
+    let timer: number;
+    async function poll() {
+      let wait = 25_000;
+      if (!document.hidden) {
+        try {
+          const response = await requestExamWork({ assignmentId: id }, controller.signal);
+          if (controller.signal.aborted || [401, 403, 404].includes(response.status)) return;
+          if (response.ok) {
+            setProcessing("available");
+            refresh(value => value + 1);
+          } else {
+            setProcessing("retry");
+            const retryAfter = Number(response.headers.get("Retry-After"));
+            wait = Math.max(60_000, Number.isFinite(retryAfter) ? retryAfter * 1_000 : 0);
+          }
+        } catch {
+          if (controller.signal.aborted) return;
+          setProcessing("retry");
+          wait = 60_000;
+        }
+      }
+      timer = window.setTimeout(poll, wait);
+    }
+    void poll();
+    return () => { controller.abort(); window.clearTimeout(timer); };
+  }, [id]);
   async function downloadCsv(href: string, kind: string) {
     setExportStatus("Preparing CSV page…");
     setContinuation(undefined);
@@ -178,6 +208,9 @@ function AssignmentDetail({ id, changed }: { id: string; changed: () => void }) 
   return <section aria-label="Assignment details" className="min-w-0 space-y-4 border-t border-slate-300 pt-4 dark:border-slate-700">
     <h3 className="break-words text-lg font-bold">{assignment.title} overview</h3>
     <p className="capitalize">Assignment status: {assignment.status}</p>
+    {processing && <p role="status">{processing === "retry"
+      ? "Exam processing is temporarily unavailable. This view will retry."
+      : "Keep this assignment open to process and refresh pending examinations."}</p>}
     <div className="flex flex-wrap gap-2">{actions.map(kind =>
       <Button type="button" variant="outline" key={kind} onClick={() => {
         setFailure(""); setAction({ kind, requestKey: crypto.randomUUID() });
@@ -245,7 +278,7 @@ function SubmissionList({ url, assignmentId, classrooms, revision }: {
   const [query, setQuery] = useState("");
   const [refresh, setRefresh] = useState(0);
   const [attempt, setAttempt] = useState<string>();
-  const { data, error } = useRead<Submissions>(`${url}?view=submissions&${query}${page > 1 && cursors[page - 2] ? `&after=${cursors[page - 2]}` : ""}`, revision + refresh);
+  const { data, error } = useRead<Submissions>(`${url}?view=submissions&${query}${page > 1 && cursors[page - 2] ? `&after=${cursors[page - 2]}` : ""}`, revision + refresh, true);
   return <section aria-label="Student submissions" className="space-y-3">
     <h4 className="font-bold">Student submissions</h4>
     <p>Only currently authorized submissions appear. Active attempts don’t include student answers.</p>

@@ -12,6 +12,7 @@ import { changeExamAttachment, changeExamConsent, heartbeatExam, recoverExam, re
 import { changeTeacherRetake } from "@/lib/exams/retake-store";
 import { changeTeacherAssignment } from "@/lib/exams/teacher-lifecycle-store";
 import { claimExamGrading, finishExamGrading, gradeExam, loadExamGradingInput } from "@/lib/exams/grading-worker";
+import { runHostedExamTick } from "@/lib/exams/hosted-coordinator";
 import { projectReleasedExams, readExamResult } from "@/lib/exams/result-store";
 import { retryTeacherGrading, teacherExamAttachment, teacherIncidentExport } from "@/lib/exams/teacher-attempt-store";
 import { teacherSubmissions } from "@/lib/exams/teacher-dashboard-store";
@@ -421,6 +422,72 @@ describe.runIf(Boolean(endpoint))("disposable PostgreSQL independent exam transa
       expect(await workAt(release, tx => projectReleasedExams(tx))).toBe(1);
       expect(await workAt(release, tx => projectReleasedExams(tx))).toBe(0);
       await expect(workAt(release, tx => tx.query("SELECT * FROM auth_sessions LIMIT 1"))).rejects.toThrow();
+    } finally {
+      await db.close();
+    }
+  });
+
+  it("enforces hosted admission atomically and grades written receipts once despite duplicate requests", async () => {
+    const cap = { admissionOpen: true, maxActive: 1 };
+    const secondStudent = "fixture-second-admission";
+    await owner.query(`INSERT INTO users(uid,email,role,email_verified,data)
+      VALUES ($1,'admission-second@example.test','student',true,'{}') ON CONFLICT (uid) DO NOTHING`, [secondStudent]);
+    await owner.query(`INSERT INTO enrollments (classroom_id,student_id,data)
+      SELECT classroom_id,$2,data || jsonb_build_object('studentId',$2::text,'id',$3::text,'studentEmail','admission-second@example.test')
+      FROM enrollments WHERE classroom_id=$1 AND student_id=$4
+      ON CONFLICT (classroom_id,student_id) DO UPDATE SET data=EXCLUDED.data`, [classroom, secondStudent, randomUUID(), student]);
+    const firstInput = await fresh();
+    const secondConsent = await at(startAt, tx => changeExamConsent(tx, secondStudent, assignment, {
+      action: "grant", classroomId: classroom, consentVersion: 1, rulesVersion: 1, expectedConsentId: null,
+      acknowledgeSharing: true, acknowledgeMonitoringAndDelay: true,
+    }));
+    const secondInput = { ...firstInput, consentId: secondConsent.consentId!, startKey: randomUUID(), writerKey: randomUUID() };
+    const [first, second] = await ordered(
+      tx => startExamAttempt(tx, student, assignment, firstInput, true, cap),
+      tx => startExamAttempt(tx, secondStudent, assignment, secondInput, true, cap),
+    );
+    expect(first.status).toBe("fulfilled");
+    expect(second).toMatchObject({ status: "rejected", reason: { code: "EXAM_CAPACITY" } });
+    if (first.status !== "fulfilled") throw first.reason;
+    const attempt = first.value.attempt;
+    const closed = { ...cap, admissionOpen: false };
+    expect((await at(startAt + 1_001, tx => startExamAttempt(tx, student, assignment, firstInput, true, closed))).replayed).toBe(true);
+    await expect(at(startAt + 1_001, tx => startExamAttempt(tx, secondStudent, assignment, secondInput, true, closed)))
+      .rejects.toMatchObject({ code: "EXAM_ADMISSION_CLOSED" });
+    const writer = { leaseEpoch: 1, writerKey: firstInput.writerKey };
+    await at(startAt + 1_005, tx => saveExamAnswer(tx, student, attempt.id, {
+      ...writer, questionId: "written-0", expectedRevision: 0, answer: { kind: "text", text: "Synthetic written response." },
+    }));
+    await at(startAt + 1_010, tx => submitExamAttempt(tx, student, attempt.id, writer));
+    const secondStart = await at(startAt + 1_020, tx => startExamAttempt(tx, secondStudent, assignment, secondInput, true, cap));
+    expect(secondStart.replayed).toBe(false);
+    const db = new PostgresDatabaseAdapter(ownerGuard(process.env.UNITEST_EXAM_WIRE_WORKER_URL, "exam_worker"), 2);
+    const now = startAt + 121_021;
+    const worker = { withExamStudentTransaction: <T>(action: (tx: ExamTransaction) => Promise<T>) =>
+      db.withExamStudentTransaction(async tx => {
+        await tx.query("SET LOCAL search_path = fixture_clock, pg_catalog, public");
+        await tx.query("SELECT set_config('unitest.fixture_time', $1, true)", [new Date(now).toISOString()]);
+        return action(tx);
+      }) };
+    vi.mocked(generateStructuredWithRetry).mockClear();
+    try {
+      await runHostedExamTick(worker, { assignmentId: assignment }, false);
+      expect((await owner.query("SELECT state,run_count FROM exam_grading_jobs ORDER BY attempt_id")).rows)
+        .toEqual([{ state: "queued", run_count: 0 }, { state: "queued", run_count: 0 }]);
+      expect(generateStructuredWithRetry).not.toHaveBeenCalled();
+      vi.mocked(generateStructuredWithRetry).mockResolvedValueOnce({ data: { evaluations: [{
+        questionId: "written-0", marksAwarded: 1, correctness: "partial", explanation: "Synthetic rubric",
+        recommendedRevision: "Practice", constructiveFeedback: "Synthetic feedback",
+      }] } } as Awaited<ReturnType<typeof generateStructuredWithRetry>>);
+      const scope = { attemptId: attempt.id };
+      await Promise.all([runHostedExamTick(worker, scope, true), runHostedExamTick(worker, scope, true)]);
+      expect((await owner.query("SELECT attempt_id,grading_payload->>'method' AS method FROM exam_results")).rows)
+        .toEqual([{ attempt_id: attempt.id, method: "rubric" }]);
+      expect(generateStructuredWithRetry).toHaveBeenCalledTimes(1);
+      await runHostedExamTick(worker, { assignmentId: assignment }, true);
+      expect((await owner.query("SELECT count(*)::int AS n FROM exam_results")).rows[0]?.n).toBe(2);
+      expect((await owner.query("SELECT count(*)::int AS n FROM exam_results WHERE released_at IS NOT NULL")).rows[0]?.n).toBe(0);
+      expect(generateStructuredWithRetry).toHaveBeenCalledTimes(1);
     } finally {
       await db.close();
     }

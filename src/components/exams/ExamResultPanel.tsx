@@ -7,6 +7,7 @@ import { Card } from "@/components/ui/Primitives";
 import type { ExamReceipt, ExamResult, ExamResultStatus } from "@/lib/exams/completion-contracts";
 import { examFetch } from "./ExamAttemptPanel";
 import { assignedExamApi } from "./StudentAssignedAssessments";
+import { requestExamWork } from "./exam-work-client";
 
 const reasons: Record<ExamReceipt["reason"], string> = {
   normal: "Submitted by you", deadline: "Time expired", assignment_closed: "Assignment closed",
@@ -29,6 +30,11 @@ export function ExamResultPanel({ id }: { id: string }) {
     const control = new AbortController();
     let timer = 0;
     let delay = 5_000;
+    async function processReceipt() {
+      if (document.hidden || control.signal.aborted) return null;
+      // Keep the receipt readable when the optional processing request fails.
+      return requestExamWork({ attemptId: id }, control.signal).catch(() => null);
+    }
     async function refresh() {
       let wait = delay;
       try {
@@ -39,7 +45,13 @@ export function ExamResultPanel({ id }: { id: string }) {
         if (status.release === "released") {
           const { result } = await examFetch<{ result: ExamResult }>(`${path}/details`, { signal: control.signal });
           if (!control.signal.aborted) setResult(result);
+          await processReceipt();
           return;
+        }
+        if (status.grading === "queued" || status.grading === "retry" || status.grading === "running") {
+          const response = await processReceipt();
+          const retryAfter = Number(response?.headers.get("Retry-After"));
+          if (response?.status === 429 && Number.isFinite(retryAfter)) wait = Math.max(wait, retryAfter * 1_000);
         }
         if (status.earliestAt) wait = Math.min(wait, Math.max(1_000, Date.parse(status.earliestAt) - Date.parse(status.serverNow)));
       } catch (err) {
@@ -52,7 +64,7 @@ export function ExamResultPanel({ id }: { id: string }) {
     }
     void refresh();
     return () => { control.abort(); window.clearTimeout(timer); };
-  }, [path]);
+  }, [id, path]);
 
   useEffect(() => {
     if (!status?.earliestAt || status.release !== "locked") return;

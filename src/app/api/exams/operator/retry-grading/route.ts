@@ -2,7 +2,7 @@ import { AuthError, requireVerifiedUser } from "@/lib/auth/service";
 import { getDatabaseAdapter } from "@/lib/db/adapter";
 import { PostgresDatabaseAdapter } from "@/lib/db/postgres-adapter";
 import { operatorRetrySchema, retryOperatorGrading } from "@/lib/exams/operator-recovery";
-import { examPublicationEnabled } from "@/lib/exams/publication-gate";
+import { localExamPublicationEnabled } from "@/lib/exams/publication-gate";
 import { examResponse, readExamBody, verifyExamOrigin } from "@/lib/exams/student-api";
 import { ExamStudentError } from "@/lib/exams/student-store";
 import { CsrfValidationError, enforceDistributedRateLimit, PayloadTooLargeError } from "@/lib/security";
@@ -11,7 +11,7 @@ export const runtime = "nodejs";
 
 export async function POST(request: Request) {
   const operators = process.env.UNITEST_LOCAL_EXAM_OPERATOR_IDS?.split(",").map(uid => uid.trim()).filter(Boolean);
-  if (!examPublicationEnabled(request.url) || !operators?.length) return examResponse({ error: "Not found." }, 404);
+  if (!localExamPublicationEnabled(request.url) || !operators?.length) return examResponse({ error: "Not found." }, 404);
   try {
     verifyExamOrigin(request);
     const operator = await requireVerifiedUser();
