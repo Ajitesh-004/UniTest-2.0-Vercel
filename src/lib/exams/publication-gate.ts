@@ -1,5 +1,5 @@
 import "server-only";
-import { hostedExamPreview } from "./hosted-config";
+import { hostedExamConfig } from "./hosted-config";
 
 function isLoopback(hostname: string) {
   return ["localhost", "127.0.0.1", "[::1]"].includes(hostname);
@@ -34,5 +34,5 @@ export function localExamPublicationEnabled(url: string, env = process.env): boo
 }
 
 export function examPublicationEnabled(url: string, env = process.env): boolean {
-  return hostedExamPreview(url, env) !== null || localExamPublicationEnabled(url, env);
+  return hostedExamConfig(url, env) !== null || localExamPublicationEnabled(url, env);
 }

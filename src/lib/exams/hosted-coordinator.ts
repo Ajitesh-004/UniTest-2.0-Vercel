@@ -3,15 +3,18 @@ import { reconcileDueExams } from "./finalizer";
 import { claimExamGrading, finishExamGrading, gradeExam, gradeObjectiveExam, loadExamGradingInput, type ExamWorkScope } from "./grading-worker";
 import type { ExamTransaction } from "./publication-store";
 import { projectReleasedExams } from "./result-store";
+import { hostedExamWorkerRole, type HostedExamEnvironment } from "./hosted-config";
 
 type WorkerDatabase = { withExamStudentTransaction<T>(run: (tx: ExamTransaction) => Promise<T>): Promise<T> };
 
-export function verifyHostedExamWorkerTarget(db: WorkerDatabase) {
+export function verifyHostedExamWorkerTarget(db: WorkerDatabase, environment: HostedExamEnvironment) {
   return db.withExamStudentTransaction(async tx => {
     const { rows: [state] } = await tx.query<{ ready: boolean }>(
-      `SELECT current_database() = 'unitest' AND current_user = 'unitest_release_exam_worker'
+      `SELECT current_database() = 'unitest' AND current_user = $1
         AND EXISTS (SELECT FROM schema_migrations WHERE version = '009_exam_operator_recovery')
-        AND NOT pg_has_role(current_user, 'unitest_owner', 'MEMBER') AS ready`,
+        AND NOT pg_has_role(current_user, 'unitest_owner', 'MEMBER')
+        AND NOT pg_has_role(current_user, 'neon_superuser', 'MEMBER') AS ready`,
+      [hostedExamWorkerRole(environment)],
     );
     return state?.ready === true;
   });

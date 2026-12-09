@@ -1,14 +1,30 @@
 import "server-only";
 
 const previewHost = "unitest-20-git-release-20-rc1-ajiteshkumara.vercel.app";
-const databaseHost = "ep-empty-cloud-biuomdjj-pooler.c-5.ap-southeast-1.aws.neon.tech";
+const previewDatabaseHost = "ep-empty-cloud-biuomdjj-pooler.c-5.ap-southeast-1.aws.neon.tech";
+const productionProject = "prj_rveJhC9O7VnzLPNDCYBsmMfMfxNQ";
+const vercelHostname = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.vercel\.app$/;
+const productionDatabaseHost = "ep-soft-rice-bicqzcm3-pooler.c-5.ap-southeast-1.aws.neon.tech";
 
-export function isReleaseTestingExamDatabase(raw: string | undefined, role: "application" | "worker") {
+export type HostedExamEnvironment = "preview" | "production";
+
+const databaseRoles = {
+  preview: { application: "unitest_release_runtime", worker: "unitest_release_exam_worker" },
+  production: { application: "unitest_production_runtime", worker: "unitest_production_exam_worker" },
+} as const;
+
+export function hostedExamWorkerRole(environment: HostedExamEnvironment) {
+  return databaseRoles[environment].worker;
+}
+
+export function isHostedExamDatabase(
+  raw: string | undefined, environment: HostedExamEnvironment, role: "application" | "worker",
+) {
   try {
     const db = new URL(raw ?? "");
-    const expectedRole = role === "application" ? "unitest_release_runtime" : "unitest_release_exam_worker";
-    return ["postgres:", "postgresql:"].includes(db.protocol) && db.hostname === databaseHost &&
-      (!db.port || db.port === "5432") && db.pathname === "/unitest" && db.username === expectedRole &&
+    const expectedHost = environment === "preview" ? previewDatabaseHost : productionDatabaseHost;
+    return ["postgres:", "postgresql:"].includes(db.protocol) && db.hostname === expectedHost &&
+      (!db.port || db.port === "5432") && db.pathname === "/unitest" && db.username === databaseRoles[environment][role] &&
       Boolean(db.password) && !db.hash &&
       [...db.searchParams.keys()].every(key => key === "sslmode" || key === "channel_binding") &&
       db.searchParams.getAll("sslmode").length === 1 &&
@@ -20,21 +36,37 @@ export function isReleaseTestingExamDatabase(raw: string | undefined, role: "app
   }
 }
 
-export function hostedExamPreview(url: string, env = process.env) {
-  if (env.VERCEL !== "1" || env.VERCEL_ENV !== "preview" || env.K_SERVICE ||
-      env.VERCEL_GIT_COMMIT_REF !== "release/2.0-rc1" || env.VERCEL_BRANCH_URL !== previewHost ||
-      !env.VERCEL_PROJECT_PRODUCTION_URL || env.VERCEL_PROJECT_PRODUCTION_URL.toLowerCase() === previewHost ||
-      env.APP_BASE_URL !== `https://${previewHost}` || env.DB_PROVIDER !== "postgres" || env.AUTH_PROVIDER !== "server" ||
-      env.UNITEST_HOSTED_EXAMS_ENABLED !== "1" || !isReleaseTestingExamDatabase(env.PREVIEW_DATABASE_URL, "application") ||
-      !isReleaseTestingExamDatabase(env.UNITEST_EXAM_WORKER_DATABASE_URL, "worker")) return null;
+export function hostedExamConfig(
+  url: string, env = process.env,
+): { environment: HostedExamEnvironment; admissionOpen: boolean; maxActive: number } | null {
+  const environment = env.VERCEL_ENV;
+  if (env.VERCEL !== "1" || env.K_SERVICE || (environment !== "preview" && environment !== "production") ||
+      env.DB_PROVIDER !== "postgres" || env.AUTH_PROVIDER !== "server" || env.UNITEST_HOSTED_EXAMS_ENABLED !== "1") return null;
+
+  const productionUrl = env.VERCEL_PROJECT_PRODUCTION_URL?.toLowerCase();
+  let host = previewHost;
+  if (environment === "preview") {
+    if (env.VERCEL_GIT_COMMIT_REF !== "release/2.0-rc1" || env.VERCEL_BRANCH_URL !== previewHost ||
+        !productionUrl || productionUrl === previewHost) return null;
+  } else {
+    if (env.VERCEL_GIT_COMMIT_REF !== "main" || env.VERCEL_PROJECT_ID !== productionProject ||
+        !productionUrl || !vercelHostname.test(productionUrl) || productionUrl === previewHost ||
+        env.UNITEST_PRODUCTION_EXAMS_ALLOWED !== "1") return null;
+    host = productionUrl;
+  }
+
+  const canonical = `https://${host}`;
+  const applicationDsn = environment === "preview" ? env.PREVIEW_DATABASE_URL : env.DATABASE_URL;
+  if (env.APP_BASE_URL !== canonical || !isHostedExamDatabase(applicationDsn, environment, "application") ||
+      !isHostedExamDatabase(env.UNITEST_EXAM_WORKER_DATABASE_URL, environment, "worker")) return null;
   try {
-    if (new URL(url).origin !== env.APP_BASE_URL) return null;
+    if (new URL(url).origin !== canonical) return null;
   } catch {
     return null;
   }
-  const cap = env.UNITEST_HOSTED_EXAMS_MAX_ACTIVE ?? "10";
-  if (!/^(?:[1-9]|10)$/.test(cap)) return null;
-  return { admissionOpen: env.UNITEST_HOSTED_EXAMS_ADMISSION_OPEN === "1", maxActive: Number(cap) };
+  const cap = env.UNITEST_HOSTED_EXAMS_MAX_ACTIVE ?? (environment === "production" ? "1" : "10");
+  if (environment === "production" ? cap !== "1" : !/^(?:[1-9]|10)$/.test(cap)) return null;
+  return { environment, admissionOpen: env.UNITEST_HOSTED_EXAMS_ADMISSION_OPEN === "1", maxActive: Number(cap) };
 }
 
 export function isObjectiveExamPaper(questions: readonly { type: string }[]) {

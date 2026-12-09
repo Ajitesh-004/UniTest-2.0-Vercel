@@ -2,7 +2,7 @@ import { z } from "zod";
 import { AuthError, requireVerifiedUser } from "@/lib/auth/service";
 import { getDatabaseAdapter } from "@/lib/db/adapter";
 import { PostgresDatabaseAdapter } from "@/lib/db/postgres-adapter";
-import { hostedExamPreview } from "@/lib/exams/hosted-config";
+import { hostedExamConfig } from "@/lib/exams/hosted-config";
 import { hostedWrittenGradingEnabled, runHostedExamTick, verifyHostedExamWorkerTarget } from "@/lib/exams/hosted-coordinator";
 import { examResponse, readExamBody, verifyExamOrigin } from "@/lib/exams/student-api";
 import { examId } from "@/lib/exams/student-contracts";
@@ -16,7 +16,8 @@ export const maxDuration = 90;
 const work = z.union([z.strictObject({ assignmentId: examId }), z.strictObject({ attemptId: examId })]);
 
 export async function POST(request: Request) {
-  if (!hostedExamPreview(request.url)) return examResponse({ error: "Not found." }, 404);
+  const hosted = hostedExamConfig(request.url);
+  if (!hosted) return examResponse({ error: "Not found." }, 404);
   try {
     verifyExamOrigin(request);
     const actor = await requireVerifiedUser(["student", "teacher"]);
@@ -39,8 +40,8 @@ export async function POST(request: Request) {
       return row?.allowed === true;
     });
     if (!owned) return examResponse({ error: "Not found." }, 404);
-    const db = getHostedExamWorkerDatabase();
-    if (!db || !await verifyHostedExamWorkerTarget(db)) return examResponse({ error: "Examination storage is unavailable." }, 503);
+    const db = getHostedExamWorkerDatabase(hosted.environment);
+    if (!db || !await verifyHostedExamWorkerTarget(db, hosted.environment)) return examResponse({ error: "Examination storage is unavailable." }, 503);
     await runHostedExamTick(db, scope, hostedWrittenGradingEnabled());
     return examResponse({ ok: true });
   } catch (error) {

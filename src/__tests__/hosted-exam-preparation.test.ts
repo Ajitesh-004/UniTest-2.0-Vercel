@@ -2,9 +2,9 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { AuthError, requireVerifiedUser } from "@/lib/auth/service";
 import { getDatabaseAdapter } from "@/lib/db/adapter";
 import { PostgresDatabaseAdapter } from "@/lib/db/postgres-adapter";
-import { hostedExamPreview, isReleaseTestingExamDatabase } from "@/lib/exams/hosted-config";
+import { hostedExamConfig, isHostedExamDatabase } from "@/lib/exams/hosted-config";
 import { examPublicationEnabled } from "@/lib/exams/publication-gate";
-import { hostedWrittenGradingEnabled, runHostedExamTick } from "@/lib/exams/hosted-coordinator";
+import { hostedWrittenGradingEnabled, runHostedExamTick, verifyHostedExamWorkerTarget } from "@/lib/exams/hosted-coordinator";
 import { enforceDistributedRateLimit } from "@/lib/security";
 import { POST as tick } from "@/app/api/exams/coordinator/tick/route";
 import { POST as localWorker } from "@/app/api/exams/internal/[action]/route";
@@ -33,13 +33,26 @@ const preview = {
   UNITEST_HOSTED_EXAMS_ENABLED: "1",
   PREVIEW_DATABASE_URL: dsn, UNITEST_EXAM_WORKER_DATABASE_URL: dsn.replace("unitest_release_runtime", "unitest_release_exam_worker"),
 } satisfies NodeJS.ProcessEnv;
+const productionOrigin = "https://unitest-ai.vercel.app";
+const production = {
+  ...preview,
+  VERCEL_ENV: "production", VERCEL_GIT_COMMIT_REF: "main", VERCEL_BRANCH_URL: undefined,
+  VERCEL_PROJECT_ID: "prj_rveJhC9O7VnzLPNDCYBsmMfMfxNQ", VERCEL_PROJECT_PRODUCTION_URL: "unitest-ai.vercel.app",
+  APP_BASE_URL: productionOrigin, UNITEST_PRODUCTION_EXAMS_ALLOWED: "1",
+  DATABASE_URL: dsn.replace(pooler, "ep-soft-rice-bicqzcm3-pooler.c-5.ap-southeast-1.aws.neon.tech")
+    .replace("unitest_release_runtime", "unitest_production_runtime"),
+  UNITEST_EXAM_WORKER_DATABASE_URL: dsn.replace(pooler, "ep-soft-rice-bicqzcm3-pooler.c-5.ap-southeast-1.aws.neon.tech")
+    .replace("unitest_release_runtime", "unitest_production_exam_worker"),
+} satisfies NodeJS.ProcessEnv;
 
 const id = "11111111-1111-4111-8111-111111111111";
 const actor = vi.mocked(requireVerifiedUser);
 const rate = vi.mocked(enforceDistributedRateLimit);
 const processWork = vi.mocked(runHostedExamTick);
-const stubPreview = () => { for (const [name, value] of Object.entries(preview)) vi.stubEnv(name, value); };
-const request = (body: object, source = origin) => new Request(origin + "/api/exams/coordinator/tick", {
+const stubEnvironment = (env: NodeJS.ProcessEnv = preview) => {
+  for (const [name, value] of Object.entries(env)) vi.stubEnv(name, value);
+};
+const request = (body: object, source = origin, target = origin) => new Request(target + "/api/exams/coordinator/tick", {
   method: "POST", headers: { "Origin": source, "Content-Type": "application/json" }, body: JSON.stringify(body),
 });
 function signIn(role: "teacher" | "student", owns: boolean) {
@@ -59,9 +72,9 @@ afterEach(() => {
 
 describe("hosted examination gates", () => {
   it("opens only the bound Preview and defaults admissions closed with a cap of ten", () => {
-    expect(hostedExamPreview(origin, preview)).toEqual({ admissionOpen: false, maxActive: 10 });
-    expect(hostedExamPreview(origin, { ...preview, UNITEST_HOSTED_EXAMS_ADMISSION_OPEN: "1" }))
-      .toEqual({ admissionOpen: true, maxActive: 10 });
+    expect(hostedExamConfig(origin, preview)).toEqual({ environment: "preview", admissionOpen: false, maxActive: 10 });
+    expect(hostedExamConfig(origin, { ...preview, UNITEST_HOSTED_EXAMS_ADMISSION_OPEN: "1" }))
+      .toEqual({ environment: "preview", admissionOpen: true, maxActive: 10 });
     expect(examPublicationEnabled("https://unique-preview.example.test", preview)).toBe(false);
     expect(examPublicationEnabled(origin.replace("https:", "http:"), preview)).toBe(false);
   });
@@ -87,11 +100,46 @@ describe("hosted examination gates", () => {
     expect(examPublicationEnabled(origin, { ...preview, ...overrides })).toBe(false);
   });
 
+  it("requires explicit Production activation and admits at most one attempt", () => {
+    expect(hostedExamConfig(productionOrigin, production))
+      .toEqual({ environment: "production", admissionOpen: false, maxActive: 1 });
+    expect(hostedExamConfig(productionOrigin, {
+      ...production, UNITEST_HOSTED_EXAMS_ADMISSION_OPEN: "1", UNITEST_HOSTED_EXAMS_MAX_ACTIVE: "1",
+    })).toEqual({ environment: "production", admissionOpen: true, maxActive: 1 });
+    expect(examPublicationEnabled("https://another-project.vercel.app", production)).toBe(false);
+    expect(examPublicationEnabled(origin, production)).toBe(false);
+    const newHost = "unitest-example.vercel.app";
+    const newOrigin = `https://${newHost}`;
+    expect(examPublicationEnabled(newOrigin, { ...production, APP_BASE_URL: newOrigin })).toBe(false);
+    expect(examPublicationEnabled(newOrigin, {
+      ...production, APP_BASE_URL: newOrigin, VERCEL_PROJECT_PRODUCTION_URL: newHost,
+    })).toBe(true);
+  });
+
+  it.each([
+    { UNITEST_PRODUCTION_EXAMS_ALLOWED: undefined },
+    { UNITEST_HOSTED_EXAMS_ENABLED: "0" },
+    { UNITEST_HOSTED_EXAMS_MAX_ACTIVE: "2" },
+    { VERCEL_PROJECT_ID: "prj_other" },
+    { VERCEL_GIT_COMMIT_REF: "release/2.0-rc1" },
+    { VERCEL_PROJECT_PRODUCTION_URL: branch },
+    { VERCEL_PROJECT_PRODUCTION_URL: "unitest.in" },
+    { APP_BASE_URL: origin },
+    { DATABASE_URL: undefined },
+    { DATABASE_URL: dsn.replace("unitest_release_runtime", "unitest_production_runtime") },
+    { DATABASE_URL: production.DATABASE_URL.replace("ep-soft-rice-bicqzcm3", "ep-development-example") },
+    { DATABASE_URL: production.DATABASE_URL.replace("c-5.ap-southeast", "c-6.ap-southeast") },
+    { UNITEST_EXAM_WORKER_DATABASE_URL: production.DATABASE_URL },
+    { UNITEST_EXAM_WORKER_DATABASE_URL: production.UNITEST_EXAM_WORKER_DATABASE_URL.replace(/[?].*$/, "?sslmode=disable") },
+  ])("rejects invalid or missing Production configuration %j", overrides => {
+    expect(examPublicationEnabled(productionOrigin, { ...production, ...overrides })).toBe(false);
+  });
+
   it("keeps runtime identities distinct and legacy worker and operator routes local", async () => {
-    expect(isReleaseTestingExamDatabase(preview.UNITEST_EXAM_WORKER_DATABASE_URL, "worker")).toBe(true);
-    expect(isReleaseTestingExamDatabase(preview.UNITEST_EXAM_WORKER_DATABASE_URL, "application")).toBe(false);
-    expect(isReleaseTestingExamDatabase(dsn, "worker")).toBe(false);
-    stubPreview();
+    expect(isHostedExamDatabase(preview.UNITEST_EXAM_WORKER_DATABASE_URL, "preview", "worker")).toBe(true);
+    expect(isHostedExamDatabase(preview.UNITEST_EXAM_WORKER_DATABASE_URL, "preview", "application")).toBe(false);
+    expect(isHostedExamDatabase(dsn, "preview", "worker")).toBe(false);
+    stubEnvironment();
     const response = await localWorker(new Request(origin + "/api/exams/internal/reconcile", { method: "POST" }),
       { params: Promise.resolve({ action: "reconcile" }) });
     expect(response.status).toBe(404);
@@ -102,7 +150,7 @@ describe("hosted examination gates", () => {
 describe("on-demand examination processing", () => {
   it("checks the Preview gate, same-origin and verified user before doing work", async () => {
     expect((await tick(request({ assignmentId: id }))).status).toBe(404);
-    stubPreview();
+    stubEnvironment();
     expect((await tick(request({ assignmentId: id }, "https://wrong.example.test"))).status).toBe(403);
     expect(actor).not.toHaveBeenCalled();
     actor.mockRejectedValueOnce(new AuthError("Synthetic unauthorized"));
@@ -111,7 +159,7 @@ describe("on-demand examination processing", () => {
   });
 
   it("denies mismatched roles and non-owned IDs, and rate-limits before processing", async () => {
-    stubPreview();
+    stubEnvironment();
     signIn("teacher", false);
     expect((await tick(request({ attemptId: id }))).status).toBe(404);
     expect((await tick(request({ assignmentId: id }))).status).toBe(404);
@@ -124,7 +172,7 @@ describe("on-demand examination processing", () => {
 
   it.each([["teacher", "assignmentId"], ["student", "attemptId"]] as const)(
     "awaits authorized %s processing and returns no grades or counts", async (role, field) => {
-      stubPreview();
+      stubEnvironment();
       const query = signIn(role, true);
       const scope = { [field]: id };
       const entered = Promise.withResolvers<void>();
@@ -146,6 +194,15 @@ describe("on-demand examination processing", () => {
       expect(processWork).toHaveBeenCalledWith(expect.anything(), scope, false);
     },
   );
+
+  it("checks the Production worker identity and denies processing on a mismatch", async () => {
+    stubEnvironment(production);
+    signIn("teacher", true);
+    vi.mocked(verifyHostedExamWorkerTarget).mockResolvedValueOnce(false);
+    expect((await tick(request({ assignmentId: id }, productionOrigin, productionOrigin))).status).toBe(503);
+    expect(verifyHostedExamWorkerTarget).toHaveBeenCalledWith(expect.anything(), "production");
+    expect(processWork).not.toHaveBeenCalled();
+  });
 
   it("requires separate written-grading opt-in and a configured Gemini key", () => {
     expect(hostedWrittenGradingEnabled(preview)).toBe(false);
