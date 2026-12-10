@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 import { z, ZodError } from "zod";
 import { RATE_LIMIT_CONFIG } from "@/config";
 import { AuthError, requireVerifiedUser } from "@/lib/auth/service";
-import { requireProtectedGeminiActor } from "@/lib/gemini/access";
+import { requireEligibleGeminiActor } from "@/lib/gemini/access";
 import { DatabaseConfigError } from "@/lib/db/adapter";
 import { ClientValidationError, GeminiConfigError, GeminiServiceError } from "@/lib/gemini/client";
 import { generateAssessmentWithGemini } from "@/lib/gemini/question-generator";
@@ -49,7 +49,7 @@ export async function POST(request: Request) {
   try {
     verifyCsrfOrigin(request);
     const user = await requireVerifiedUser(["student"]);
-    requireProtectedGeminiActor(request, user);
+    requireEligibleGeminiActor(request, user);
     const workspaceId = `user:${user.uid}`;
     const rate = await enforceDistributedRateLimit(
       `ai_adaptive:${user.uid}`,
