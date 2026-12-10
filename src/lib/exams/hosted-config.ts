@@ -40,6 +40,27 @@ export function hostedExamConfig(
   url: string, env = process.env,
 ): { environment: HostedExamEnvironment; admissionOpen: boolean; maxActive: number } | null {
   const environment = env.VERCEL_ENV;
+  if (environment === "production" && env.UNITEST_HOSTED_EXAMS_ADMISSION_OPEN !== "1" && URL.canParse(url)) {
+    const request = new URL(url);
+    if (request.pathname === "/api/exams/student/assignments") {
+      console.info("unitest-production-gate", {
+        platform: env.VERCEL === "1" && !env.K_SERVICE,
+        providers: env.DB_PROVIDER === "postgres" && env.AUTH_PROVIDER === "server",
+        master: env.UNITEST_HOSTED_EXAMS_ENABLED === "1",
+        allowed: env.UNITEST_PRODUCTION_EXAMS_ALLOWED === "1",
+        project: env.VERCEL_PROJECT_ID === productionProject,
+        branch: env.VERCEL_GIT_COMMIT_REF === "main",
+        selectedHost: env.VERCEL_PROJECT_PRODUCTION_URL?.toLowerCase() === "unitest-20.vercel.app" ? "short-alias" :
+          env.VERCEL_PROJECT_PRODUCTION_URL?.toLowerCase() === "unitest-ai.vercel.app" ? "canonical" : "other",
+        canonical: env.APP_BASE_URL === "https://unitest-ai.vercel.app",
+        requestOrigin: request.origin === "https://unitest-ai.vercel.app",
+        application: isHostedExamDatabase(env.DATABASE_URL, "production", "application"),
+        worker: isHostedExamDatabase(env.UNITEST_EXAM_WORKER_DATABASE_URL, "production", "worker"),
+        cap: (env.UNITEST_HOSTED_EXAMS_MAX_ACTIVE ?? "1") === "1",
+        writtenOff: env.UNITEST_HOSTED_EXAM_AI_GRADING !== "1",
+      });
+    }
+  }
   if (env.VERCEL !== "1" || env.K_SERVICE || (environment !== "preview" && environment !== "production") ||
       env.DB_PROVIDER !== "postgres" || env.AUTH_PROVIDER !== "server" || env.UNITEST_HOSTED_EXAMS_ENABLED !== "1") return null;
 
