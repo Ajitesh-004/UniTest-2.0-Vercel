@@ -7,9 +7,7 @@ const productionOrigin = "https://unitest-ai.vercel.app";
 const productionProject = "prj_rveJhC9O7VnzLPNDCYBsmMfMfxNQ";
 
 export function allowedGeminiKey(env = process.env): string | undefined {
-  // Keep the public data path closed while free-tier inputs are unrestricted.
-  if (env.VERCEL_ENV === "production" && (env.UNITEST_PUBLIC_ACCESS === "1" ||
-      env.VERCEL !== "1" || env.VERCEL_PROJECT_ID !== productionProject ||
+  if (env.VERCEL_ENV === "production" && (env.VERCEL !== "1" || env.VERCEL_PROJECT_ID !== productionProject ||
       env.VERCEL_GIT_COMMIT_REF !== "main" || env.APP_BASE_URL !== productionOrigin)) return undefined;
 
   const key = env.GEMINI_API_KEY?.trim();

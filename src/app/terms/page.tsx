@@ -15,7 +15,7 @@ export default function TermsPage() {
       <p>Use an account you control and provide accurate eligibility information. Submit only material you may use and share. Keep personal, confidential, and sensitive material out of AI inputs. Do not share account credentials, bypass access restrictions, or disclose another participant’s data without authorization.</p>
 
       <h2 className="text-xl font-semibold">AI availability and accuracy</h2>
-      <p>AI access depends on provider eligibility, approved location and deployment settings. Public access does not include Gemini while eligibility is unresolved. Review generated questions and feedback before relying on them. Use human review for assessment quality and grading decisions.</p>
+      <p>AI is available to eligible adults with verified accounts in the supported location. Review generated questions and feedback before relying on them. Use human review for assessment quality and grading decisions.</p>
 
       <h2 className="text-xl font-semibold">Assigned examinations</h2>
       <p>Review the monitoring rules and sharing choices before starting. Fullscreen and visibility monitoring are required. Supported browser events may submit your attempt automatically. UniTest cannot reliably detect screen capture. Results remain embargoed until the release conditions are met. Ask the assigned teacher or operator about accessibility, an interruption, a grading dispute, or a retake.</p>

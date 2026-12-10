@@ -73,10 +73,10 @@ afterEach(() => {
 });
 
 describe("hosted examination gates", () => {
-  it("allows Gemini on bound protected Production while keeping public and written exam AI off", () => {
+  it("allows Gemini on bound Production while keeping written exam AI off", () => {
     const env = { ...production, GEMINI_API_KEY: "fixture-only-placeholder", UNITEST_HOSTED_EXAM_AI_GRADING: "1" };
     expect(allowedGeminiKey(env)).toBe(env.GEMINI_API_KEY);
-    expect(allowedGeminiKey({ ...env, UNITEST_PUBLIC_ACCESS: "1" })).toBeUndefined();
+    expect(allowedGeminiKey({ ...env, UNITEST_PUBLIC_ACCESS: "1" })).toBe(env.GEMINI_API_KEY);
     expect(allowedGeminiKey({ ...env, VERCEL_PROJECT_ID: "prj_other" })).toBeUndefined();
     expect(allowedGeminiKey({ ...env, VERCEL_GIT_COMMIT_REF: "other" })).toBeUndefined();
     expect(allowedGeminiKey({ ...env, APP_BASE_URL: origin })).toBeUndefined();
@@ -84,7 +84,7 @@ describe("hosted examination gates", () => {
   });
 
   it("requires verified adult eligibility from the canonical origin in India without an account allowlist", () => {
-    const env = { ...production, GEMINI_API_KEY: "fixture-only-placeholder" };
+    const env = { ...production, UNITEST_PUBLIC_ACCESS: "1", GEMINI_API_KEY: "fixture-only-placeholder" };
     const user = { uid: "fixture-user", emailVerified: true, launchEligibility: { adultConfirmed: true, policyVersion: launchPolicyVersion } } as Awaited<ReturnType<typeof requireVerifiedUser>>;
     const from = (country: string, target = productionOrigin) => new Request(target, { headers: { "x-vercel-ip-country": country } });
     expect(() => requireEligibleGeminiActor(from("IN"), user, env)).not.toThrow();
