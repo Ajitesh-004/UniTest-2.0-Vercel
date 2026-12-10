@@ -17,6 +17,8 @@ interface SignupClientPayload {
   email: string;
   password: string;
   role: AccountRole;
+  adultConfirmed: boolean;
+  acceptedPolicyVersion: string;
   institution?: string;
   academicLevel?: string;
   department?: string;

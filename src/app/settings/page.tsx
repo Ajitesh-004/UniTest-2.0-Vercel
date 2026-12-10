@@ -35,6 +35,7 @@ import { useToast } from "@/components/providers/ToastProvider";
 import { useWorkspace } from "@/components/providers/WorkspaceProvider";
 import { PwaInstallAction } from "@/components/pwa/PwaProvider";
 import { Button, Card } from "@/components/ui/Primitives";
+import { operatorEmail } from "@/lib/launch-policy";
 import { cn } from "@/lib/utils";
 
 const FAQ_ITEMS = [
@@ -56,7 +57,7 @@ const FAQ_ITEMS = [
   },
 ];
 
-const SUPPORT_EMAIL = process.env.NEXT_PUBLIC_SUPPORT_EMAIL?.trim() || "";
+const SUPPORT_EMAIL = process.env.NEXT_PUBLIC_SUPPORT_EMAIL?.trim() || operatorEmail;
 
 export default function SettingsPage() {
   const router = useRouter();

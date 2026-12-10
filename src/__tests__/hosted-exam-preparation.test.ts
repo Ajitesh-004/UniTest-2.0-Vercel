@@ -3,6 +3,7 @@ import { AuthError, requireVerifiedUser } from "@/lib/auth/service";
 import { getDatabaseAdapter } from "@/lib/db/adapter";
 import { PostgresDatabaseAdapter } from "@/lib/db/postgres-adapter";
 import { hostedExamConfig, isHostedExamDatabase } from "@/lib/exams/hosted-config";
+import { allowedGeminiKey } from "@/lib/gemini/access";
 import { examPublicationEnabled } from "@/lib/exams/publication-gate";
 import { hostedWrittenGradingEnabled, runHostedExamTick, verifyHostedExamWorkerTarget } from "@/lib/exams/hosted-coordinator";
 import { enforceDistributedRateLimit } from "@/lib/security";
@@ -71,6 +72,14 @@ afterEach(() => {
 });
 
 describe("hosted examination gates", () => {
+  it("fails closed for Production Gemini and does not allow written exam AI even for protected synthetic use", () => {
+    const env = { ...production, GEMINI_API_KEY: "fixture-only-placeholder", UNITEST_HOSTED_EXAM_AI_GRADING: "1" };
+    expect(allowedGeminiKey(env)).toBeUndefined();
+    const synthetic = { ...env, UNITEST_PRODUCTION_GEMINI_SYNTHETIC: "1" };
+    expect(allowedGeminiKey(synthetic)).toBe(env.GEMINI_API_KEY);
+    expect(allowedGeminiKey({ ...synthetic, UNITEST_PUBLIC_ACCESS: "1" })).toBeUndefined();
+    expect(hostedWrittenGradingEnabled(synthetic)).toBe(false);
+  });
   it("opens only the bound Preview and defaults admissions closed with a cap of ten", () => {
     expect(hostedExamConfig(origin, preview)).toEqual({ environment: "preview", admissionOpen: false, maxActive: 10 });
     expect(hostedExamConfig(origin, { ...preview, UNITEST_HOSTED_EXAMS_ADMISSION_OPEN: "1" }))

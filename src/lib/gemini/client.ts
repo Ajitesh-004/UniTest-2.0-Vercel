@@ -4,6 +4,7 @@ import type { ZodType } from "zod";
 import { GEMINI_CONFIG } from "@/config";
 import { logger } from "@/lib/logger";
 import { createId } from "@/lib/utils";
+import { allowedGeminiKey } from "./access";
 import { GeminiResponseError, runGeminiOperation, throwIfGeminiCancelled } from "./reliability";
 
 export { GeminiServiceError } from "./reliability";
@@ -40,10 +41,10 @@ let cachedClient: GoogleGenAI | null = null;
 let cachedKey: string | null = null;
 
 export function getGeminiClient(): GoogleGenAI {
-  const apiKey = process.env.GEMINI_API_KEY?.trim();
-  if (!apiKey || apiKey === "your_gemini_api_key_here" || apiKey.length < 10) {
+  const apiKey = allowedGeminiKey();
+  if (!apiKey) {
     throw new GeminiConfigError(
-      "The AI service is not configured. Contact support if this continues."
+      "AI features are unavailable on this deployment."
     );
   }
   if (!cachedClient || cachedKey !== apiKey) {

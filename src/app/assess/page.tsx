@@ -1036,6 +1036,9 @@ export default function InteractiveAssessmentPage() {
                 </span>
               )}
             </p>
+            <p className="mt-2 text-sm text-slate-600 dark:text-slate-300">
+              Gemini may process written answers, attached images, and assessment context for grading and feedback. Remove personal, confidential, or sensitive information before submitting.
+            </p>
             <div className="mt-6 flex flex-wrap justify-end gap-2.5">
               <Button variant="outline" onClick={() => setConfirmOpen(false)} data-dialog-initial-focus>
                 Continue Answering

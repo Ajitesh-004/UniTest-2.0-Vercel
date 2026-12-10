@@ -8,6 +8,7 @@ import {
 } from "@/lib/auth/service";
 import { DatabaseConfigError } from "@/lib/db/adapter";
 import { AccountRoleSchema } from "@/lib/schemas";
+import { launchPolicyVersion } from "@/lib/launch-policy";
 import {
   CsrfValidationError,
   enforceDistributedRateLimit,
@@ -24,6 +25,8 @@ const SignupBodySchema = z.object({
   email: z.string().email().max(180),
   password: z.string().min(8).max(128),
   role: AccountRoleSchema,
+  adultConfirmed: z.literal(true, { error: "Confirm that you are at least 18 years old." }),
+  acceptedPolicyVersion: z.literal(launchPolicyVersion, { error: "Review the current terms and privacy notice." }),
   institution: z.string().max(160).optional(),
   academicLevel: z.string().max(100).optional(),
   department: z.string().max(120).optional(),

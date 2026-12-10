@@ -19,6 +19,7 @@ import { useAuth } from "@/components/providers/AuthProvider";
 import { useToast } from "@/components/providers/ToastProvider";
 import { Button, Card } from "@/components/ui/Primitives";
 import type { AccountRole } from "@/lib/schemas";
+import { launchPolicyVersion } from "@/lib/launch-policy";
 import { cn } from "@/lib/utils";
 
 interface FieldErrors {
@@ -39,6 +40,8 @@ export default function SignupPage() {
   const [password, setPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
+  const [adultConfirmed, setAdultConfirmed] = useState(false);
+  const [policiesAccepted, setPoliciesAccepted] = useState(false);
 
   const [showOptional, setShowOptional] = useState(false);
   const [institution, setInstitution] = useState("");
@@ -78,6 +81,11 @@ export default function SignupPage() {
     if (loading) return;
     setError(null);
 
+    if (!adultConfirmed || !policiesAccepted) {
+      setError("Confirm your age and review the terms and privacy notice before registering.");
+      return;
+    }
+
     if (!validateFields()) {
       return;
     }
@@ -89,6 +97,8 @@ export default function SignupPage() {
         email: email.trim(),
         password,
         role,
+        adultConfirmed,
+        acceptedPolicyVersion: launchPolicyVersion,
         institution: institution.trim() || undefined,
         academicLevel:
           role === "student" && academicLevel.trim()
@@ -413,8 +423,6 @@ export default function SignupPage() {
                         className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs text-slate-900 dark:border-slate-700 dark:bg-slate-950 dark:text-white"
                       >
                         <option value="">Not specified</option>
-                        <option value="Middle School">Middle School</option>
-                        <option value="High School">High School</option>
                         <option value="Undergraduate">Undergraduate</option>
                         <option value="Graduate">Graduate</option>
                       </select>
@@ -440,6 +448,17 @@ export default function SignupPage() {
 
                 </div>
               )}
+            </div>
+
+            <div className="space-y-3 text-sm text-slate-700 dark:text-slate-300">
+              <label className="flex items-start gap-2">
+                <input className="mt-1" type="checkbox" required checked={adultConfirmed} onChange={(event) => setAdultConfirmed(event.target.checked)} />
+                <span>I confirm that I am at least 18 years old.</span>
+              </label>
+              <label className="flex items-start gap-2">
+                <input className="mt-1" type="checkbox" required checked={policiesAccepted} onChange={(event) => setPoliciesAccepted(event.target.checked)} />
+                <span>I agree to the <Link className="underline" href="/terms">Terms of Use</Link> and acknowledge the <Link className="underline" href="/privacy">Privacy Policy</Link>.</span>
+              </label>
             </div>
 
             <Button

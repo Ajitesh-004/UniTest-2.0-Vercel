@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { APP_CONFIG, UPLOAD_CONFIG } from "@/config";
+import { allowedGeminiKey } from "@/lib/gemini/access";
 
 export const dynamic = "force-dynamic";
 
@@ -8,11 +9,7 @@ export const dynamic = "force-dynamic";
  * Never exposes internal model routing, storage adapters, or credentials to public callers.
  */
 export async function GET() {
-  const apiKeyConfigured = Boolean(
-    process.env.GEMINI_API_KEY &&
-      process.env.GEMINI_API_KEY.trim().length > 10 &&
-      process.env.GEMINI_API_KEY.trim() !== "your_gemini_api_key_here"
-  );
+  const apiKeyConfigured = Boolean(allowedGeminiKey());
 
   return NextResponse.json(
     {

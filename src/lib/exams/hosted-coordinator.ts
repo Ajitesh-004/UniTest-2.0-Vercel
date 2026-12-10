@@ -1,4 +1,5 @@
 import "server-only";
+import { allowedGeminiKey } from "@/lib/gemini/access";
 import { reconcileDueExams } from "./finalizer";
 import { claimExamGrading, finishExamGrading, gradeExam, gradeObjectiveExam, loadExamGradingInput, type ExamWorkScope } from "./grading-worker";
 import type { ExamTransaction } from "./publication-store";
@@ -21,8 +22,7 @@ export function verifyHostedExamWorkerTarget(db: WorkerDatabase, environment: Ho
 }
 
 export function hostedWrittenGradingEnabled(env = process.env) {
-  const key = env.GEMINI_API_KEY?.trim();
-  return env.UNITEST_HOSTED_EXAM_AI_GRADING === "1" && Boolean(key && key.length > 10 && key !== "your_gemini_api_key_here");
+  return env.VERCEL_ENV !== "production" && env.UNITEST_HOSTED_EXAM_AI_GRADING === "1" && Boolean(allowedGeminiKey(env));
 }
 
 export async function runHostedExamTick(db: WorkerDatabase, scope: ExamWorkScope, writtenGrading: boolean) {

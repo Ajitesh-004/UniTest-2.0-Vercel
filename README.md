@@ -4,7 +4,7 @@
 
 UniTest is a learning and assessment application built with Next.js, TypeScript, Google Gemini and PostgreSQL. Students can turn topics, notes, PDFs and images into practice assessments, receive grades and feedback, and use the results to plan revision. Educators can generate and refine papers, review answer keys and manage classrooms.
 
-This repository continues the project developed for **Gemini 4 Sprints — Bangalore Edition**, in the Education track. The [original hackathon submission](https://github.com/Ajitesh-004/UniTest-2.0) remains a separate project snapshot. Google Cloud Run was used for the hackathon deployment. The Docker build remains available, and this release candidate is prepared for Vercel. A hosted Vercel deployment and custom domain are pending verification.
+UniTest runs on [protected Vercel Production](https://unitest-ai.vercel.app). One synthetic student completed examination qualification. Admissions are closed. See the [launch-readiness and operations runbook](docs/hosted-examination-activation.md#milestone-104-final-launch-readiness).
 
 ## Features
 

@@ -232,14 +232,14 @@ function AssignedExam({ id }: { id: string }) {
       {!blockedAttempt && (assignment.status !== "closed" || assignment.retake) && (
         <Card className="space-y-4 p-4 sm:p-6">
           <h2 className="text-lg font-semibold">Examination rules and consent</h2>
-          <p className="text-sm font-medium">Local development only. Fullscreen and visibility monitoring are mandatory for assigned examinations.</p>
+          <p className="text-sm font-medium">Fullscreen and visibility monitoring are required throughout the examination.</p>
           <ul className="list-disc space-y-1 pl-5 text-sm">
             <li>Stay in fullscreen, in the examination tab and app. Exiting fullscreen or hiding the document automatically submits the attempt.</li>
             <li>Copy, cut and paste are restricted. Screenshots and recordings are prohibited. Browsers cannot reliably detect or prevent screen capture.</li>
             <li>Select answers for objective questions and type written answers. Camera and image uploads are unavailable in monitored exams.</li>
             <li>The first qualifying browser observation ends the attempt. Eligible incidents may be shared with authorized teachers under your consent.</li>
             <li>Technical interruptions are separate from integrity observations. Recover within the server window after a temporary interruption. A new retake requires teacher authorization.</li>
-            <li>Results wait at least 15 minutes after submission, until the exam window is closed, all authorized attempts are clear, and grading is complete.</li>
+            <li>Student results are available only after at least 15 minutes have passed since submission, the exam window has ended, all active attempts and outstanding retakes are resolved, and grading is complete.</li>
           </ul>
           {!assignment.boundClassroomId && (
             <label className="block text-sm">Classroom for this assignment
@@ -256,7 +256,7 @@ function AssignedExam({ id }: { id: string }) {
             <div className="space-y-3 text-sm">
               <label className="flex items-start gap-2"><input type="checkbox" className="mt-1" checked={agreeSharing}
                 onChange={event => setAgreeSharing(event.target.checked)} />
-                <span>I consent to participate through this classroom and share eligible completion, scores, and integrity reports from this attempt with the teacher when those features are available.</span>
+                <span>I consent to participate through this classroom and share eligible participation records, submitted answers, grades, and integrity reports with its authorized teacher.</span>
               </label>
               <label className="flex items-start gap-2"><input type="checkbox" className="mt-1" checked={agreeRules}
                 onChange={event => setAgreeRules(event.target.checked)} />
@@ -275,7 +275,7 @@ function AssignedExam({ id }: { id: string }) {
       )}
       {assignment.consent && (
         <div className="space-y-2">
-          <p className="text-sm">Withdrawing exam consent revokes teacher visibility. You can continue an active attempt while enrolled in its classroom.</p>
+          <p className="text-sm">Withdrawing exam consent blocks future teacher access in UniTest. It does not delete exam records or recall prior exports. You can continue an active attempt while enrolled in its classroom.</p>
           <Button type="button" variant="outline" disabled={busy} onClick={() => void changeConsent(true)}>Withdraw exam consent</Button>
         </div>
       )}

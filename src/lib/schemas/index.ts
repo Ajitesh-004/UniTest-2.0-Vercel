@@ -484,6 +484,11 @@ export const UserProfileSchema = z.object({
   department: z.string().max(120).optional().default(""),
   specialization: z.string().max(140).optional().default(""),
   shareProgressWithClassrooms: z.boolean().default(true),
+  launchEligibility: z.object({
+    adultConfirmed: z.literal(true),
+    policyVersion: z.string(),
+    acceptedAt: z.iso.datetime(),
+  }).optional(),
   createdAt: z.string(),
   updatedAt: z.string(),
 });

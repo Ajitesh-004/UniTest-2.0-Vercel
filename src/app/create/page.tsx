@@ -477,6 +477,9 @@ function CreateStudioContent({ onReset }: { onReset: () => void }) {
               <p className="mt-1 text-xs text-slate-600 dark:text-slate-400">
                 Enter a topic, paste notes, or upload a textbook PDF or diagram image.
               </p>
+              <p className="mt-1 text-xs text-slate-600 dark:text-slate-400">
+                Gemini processes the material you submit for AI generation. Use material you have permission to share. Leave out personal, confidential, or sensitive information.
+              </p>
 
               {/* Source Type Tabs */}
               <div className="mt-4 grid grid-cols-3 gap-2 rounded-lg bg-slate-100 p-1 dark:bg-slate-800/80">

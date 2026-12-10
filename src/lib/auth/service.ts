@@ -22,6 +22,7 @@ import {
   sendPasswordResetEmailMessage,
 } from "@/lib/email/service";
 import { logger } from "@/lib/logger";
+import { launchPolicyVersion } from "@/lib/launch-policy";
 import type { AccountRole, UserProfile } from "@/lib/schemas";
 import { createId } from "@/lib/utils";
 
@@ -58,6 +59,8 @@ export interface SignupInput {
   email: string;
   password?: string;
   role: AccountRole;
+  adultConfirmed?: true;
+  acceptedPolicyVersion?: typeof launchPolicyVersion;
   institution?: string;
   academicLevel?: string;
   department?: string;
@@ -162,6 +165,9 @@ export async function registerUserAccount(
     emailVerified: false,
     teacherVerified: false,
     teacherVerificationStatus: "not_applicable",
+    ...(input.adultConfirmed === true && input.acceptedPolicyVersion === launchPolicyVersion && {
+      launchEligibility: { adultConfirmed: true, policyVersion: launchPolicyVersion, acceptedAt: now },
+    }),
     institution: input.institution?.trim() || "",
     academicLevel: input.academicLevel?.trim() || "",
     department: input.department?.trim() || "",
@@ -266,6 +272,9 @@ export async function authenticateUserLogin(params: {
   if (!user) {
     throw new AuthError("Account record unavailable.", 404, "USER_NOT_FOUND");
   }
+  if (!accountCanEnterPublicLaunch(user)) {
+    throw new AuthError("This account predates adult eligibility confirmation. Contact UniTest support.", 403, "LAUNCH_ELIGIBILITY_REQUIRED");
+  }
 
   const cookieVal = await issueServerSession(user.uid);
   return {
@@ -273,6 +282,11 @@ export async function authenticateUserLogin(params: {
     sessionCookieValue: cookieVal,
     emailDeliveryConfigured: isEmailDeliveryConfigured(),
   };
+}
+
+function accountCanEnterPublicLaunch(user: UserProfile): boolean {
+  return process.env.VERCEL_ENV !== "production" || process.env.UNITEST_PUBLIC_ACCESS !== "1" ||
+    (user.launchEligibility?.adultConfirmed === true && user.launchEligibility.policyVersion === launchPolicyVersion);
 }
 
 /**
@@ -292,7 +306,7 @@ export async function resolveUserFromCookieValue(
     : await Promise.all([db.getSession(claims.sid), db.getUserById(claims.uid)]).then(([session, user]) => ({ session, user }));
   const { session, user } = pair ?? {};
 
-  if (!session || session.revokedAt || !user ||
+  if (!session || session.revokedAt || !user || !accountCanEnterPublicLaunch(user) ||
       session.uid !== claims.uid || session.provider !== claims.provider) return null;
   if (new Date(session.expiresAt).getTime() <= Date.now()) return null;
 

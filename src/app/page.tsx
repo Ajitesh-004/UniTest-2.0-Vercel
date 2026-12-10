@@ -1040,7 +1040,10 @@ export default function LandingPage() {
 
           <div className="mt-10 flex flex-col items-center justify-between gap-3 border-t border-slate-200 pt-6 text-xs text-slate-500 dark:border-slate-800 dark:text-slate-400 sm:flex-row">
             <p>&copy; {new Date().getFullYear()} UniTest. All rights reserved.</p>
-            <p>Intelligent Assessment. Personalized Learning.</p>
+            <nav aria-label="Legal" className="flex flex-wrap justify-center gap-4">
+              <Link href="/privacy" className="hover:underline">Privacy Policy</Link>
+              <Link href="/terms" className="hover:underline">Terms of Use</Link>
+            </nav>
           </div>
         </div>
       </footer>

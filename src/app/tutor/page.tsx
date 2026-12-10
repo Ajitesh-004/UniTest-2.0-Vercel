@@ -451,6 +451,9 @@ function TutorViewContent() {
                   <span>Send</span>
                 </Button>
               </form>
+              <p className="text-xs text-slate-600 dark:text-slate-400">
+                Gemini processes your messages and relevant learning context. Leave out personal, confidential, or sensitive information.
+              </p>
             </div>
           </Card>
         </div>

@@ -37,6 +37,8 @@ import {
 import { normalizeLatexDelimiters } from "@/components/tutor/MarkdownRenderer";
 import { workspaceRepository } from "@/lib/storage/repository";
 import type { Assessment, AssessmentResult } from "@/lib/schemas";
+import { POST as signupRoute } from "@/app/api/auth/signup/route";
+import { launchPolicyVersion } from "@/lib/launch-policy";
 
 const tmpDbDir = fs.mkdtempSync(path.join(os.tmpdir(), "unitest-m3-test-"));
 const testDbFile = path.join(tmpDbDir, "test-db.json");
@@ -193,6 +195,35 @@ function makeResult(
 }
 
 describe("Milestone 3 — Authentication, Cryptographic Password Hashing & Sessions", () => {
+  it("requires current adult signup acknowledgment and keeps legacy sessions out of public Production", async () => {
+    const origin = "http://localhost:3000";
+    vi.stubEnv("APP_BASE_URL", origin);
+    const credentials = { fullName: "Adult fixture", email: "adult-launch@example.invalid", password: "FixtureAdult123", role: "student" as const };
+    const signup = (policy: object) => signupRoute(new Request(`${origin}/api/auth/signup`, {
+      method: "POST", headers: { origin, "content-type": "application/json" }, body: JSON.stringify({ ...credentials, ...policy }),
+    }));
+    try {
+      expect((await signup({})).status).toBe(400);
+      expect((await signup({ adultConfirmed: false, acceptedPolicyVersion: launchPolicyVersion })).status).toBe(400);
+      expect((await signup({ adultConfirmed: true, acceptedPolicyVersion: "old" })).status).toBe(400);
+      expect(await getDatabaseAdapter().getUserByEmail(credentials.email)).toBeNull();
+      const response = await signup({ adultConfirmed: true, acceptedPolicyVersion: launchPolicyVersion });
+      expect(response.status, response.status === 201 ? undefined : await response.clone().text()).toBe(201);
+      expect((await response.json()).user.launchEligibility).toMatchObject({ adultConfirmed: true, policyVersion: launchPolicyVersion });
+      const legacy = await registerUserAccount({ ...credentials, email: "legacy-launch@example.invalid" });
+      vi.stubEnv("VERCEL_ENV", "production");
+      vi.stubEnv("UNITEST_PUBLIC_ACCESS", "0");
+      expect(await resolveUserFromCookieValue(legacy.sessionCookieValue)).not.toBeNull();
+      vi.stubEnv("UNITEST_PUBLIC_ACCESS", "1");
+      expect(await resolveUserFromCookieValue(legacy.sessionCookieValue)).toBeNull();
+      await expect(authenticateUserLogin({ email: legacy.user.email, password: credentials.password })).rejects.toMatchObject({ code: "LAUNCH_ELIGIBILITY_REQUIRED" });
+      const approved = await authenticateUserLogin(credentials);
+      expect(await resolveUserFromCookieValue(approved.sessionCookieValue)).not.toBeNull();
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
   it("hashes passwords with scrypt, rejects weak/duplicate signups, and validates sessions", async () => {
     await expect(
       registerUserAccount({

@@ -155,6 +155,8 @@ async function onboard(context, role, identity = role, beforeVerification) {
   await page.locator("#signup-email").fill(address);
   await page.locator("#signup-pw").fill(password);
   await page.locator("#signup-confirm-pw").fill(password);
+  await page.getByRole("checkbox", { name: /at least 18/i }).check();
+  await page.getByRole("checkbox", { name: /Terms of Use/i }).check();
   const response = page.waitForResponse(res => res.url() === base + "/api/auth/signup");
   await page.locator('button[type="submit"]').click();
   const signup = await response;
@@ -168,7 +170,8 @@ async function onboard(context, role, identity = role, beforeVerification) {
 
 async function setupAccount(context, role, identity = role) {
   const address = identity + "@example.test";
-  await api(context, "/api/auth/signup", { fullName: "Synthetic " + role, email: address, password, role }, 201);
+  await api(context, "/api/auth/signup", { fullName: "Synthetic " + role, email: address, password, role,
+    adultConfirmed: true, acceptedPolicyVersion: "2026-12-10" }, 201);
   const link = await poll(() => Promise.resolve(email.get(address)?.match(/http:\/\/127\.0\.0\.1:3437\/verify-email[^\s<>]+/)?.[0]), "fixture verification link");
   await api(context, "/api/auth/verify", { action: "verify_link", email: address, token: new URL(link).searchParams.get("token") });
   return context.newPage();
