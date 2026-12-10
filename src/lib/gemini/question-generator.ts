@@ -2,6 +2,7 @@ import "server-only";
 import { Type, type Part, type Schema } from "@google/genai";
 import { z } from "zod";
 import { GEMINI_CONFIG } from "@/config";
+import { matchRubricToQuestionMarks } from "@/lib/evaluation/rubric-marks";
 import {
   ClientValidationError,
   generateStructuredWithRetry,
@@ -193,7 +194,7 @@ const GEMINI_ASSESSMENT_RESPONSE_SCHEMA: Schema = {
   required: ["title", "subject", "materialSummary", "concepts", "questions"],
 };
 
-function normalizeGeneratedQuestion(raw: z.infer<typeof GeneratedAssessmentOutputSchema>["questions"][number], index: number): Question {
+function normalizeGeneratedQuestion(raw: z.infer<typeof GeneratedAssessmentOutputSchema>["questions"][number], index: number, assignedMarks?: number): Question {
   let options = raw.options ?? [];
   let correctAnswer = raw.correctAnswer.trim();
 
@@ -212,10 +213,10 @@ function normalizeGeneratedQuestion(raw: z.infer<typeof GeneratedAssessmentOutpu
     long_answer: 5,
   };
 
-  const maxMarks =
+  const maxMarks = assignedMarks ?? (
     raw.type === "mcq" || raw.type === "true_false"
       ? Math.max(1, Math.min(4, Math.round(raw.maxMarks || 1)))
-      : Math.max(2, Math.min(15, Math.round(raw.maxMarks || defaultMarksByType[raw.type])));
+      : Math.max(2, Math.min(15, Math.round(raw.maxMarks || defaultMarksByType[raw.type]))));
 
   const question: Question = {
     id: createId(`q${index + 1}`),
@@ -232,13 +233,14 @@ function normalizeGeneratedQuestion(raw: z.infer<typeof GeneratedAssessmentOutpu
     maxMarks,
     rubric: raw.rubric.map((r) => ({
       criterion: r.criterion.trim(),
-      maxPoints: Number(r.maxPoints.toFixed(2)),
+      maxPoints: r.maxPoints,
       description: r.description.trim(),
     })),
     sourceReference: raw.sourceReference?.trim() || null,
     educatorApproved: false,
   };
-  return QuestionSchema.parse(raw.type === "mcq" ? finalizeGeneratedMcq(question) : question);
+  const normalized = matchRubricToQuestionMarks(question);
+  return QuestionSchema.parse(raw.type === "mcq" ? finalizeGeneratedMcq(normalized) : normalized);
 }
 
 export async function generateAssessmentWithGemini(
@@ -564,7 +566,7 @@ Previous Question to Replace (DO NOT repeat this question):
     temperature: 0.5,
   });
 
-  const normalized = normalizeGeneratedQuestion(data, 0);
+  const normalized = normalizeGeneratedQuestion(data, 0, params.currentQuestion.maxMarks);
   normalized.id = params.currentQuestion.id;
   return { question: normalized, modelUsed };
 }

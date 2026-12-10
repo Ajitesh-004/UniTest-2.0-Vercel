@@ -20,6 +20,7 @@ import { getMcqAnswerDisplay } from "@/lib/evaluation/mcq-display";
 import { evaluateObjectiveQuestion } from "@/lib/evaluation/objective";
 import { finalizeGeneratedMcq } from "@/lib/gemini/mcq";
 import { generateAssessmentWithGemini, regenerateSingleQuestionWithGemini } from "@/lib/gemini/question-generator";
+import { matchRubricToQuestionMarks } from "@/lib/evaluation/rubric-marks";
 import { registerExtractedConcepts } from "@/lib/mastery/engine";
 import { AssessmentSchema, GenerationRequestSchema, UserProfileSchema, type Assessment, type AssessmentResult, type Question } from "@/lib/schemas";
 import { sealServerPayload, unsealServerPayload } from "@/lib/security";
@@ -667,12 +668,38 @@ describe("Mocked assessment workflows", () => {
     expect(stubs.generateContent).toHaveBeenCalledTimes(1);
   });
 
-  it("shuffles regenerated items and preserves their ID", async () => {
+  it("matches the rubric to assigned marks after generated marks are capped", async () => {
+    stubs.user.role = "teacher";
+    const oversized = { ...mcq, maxMarks: 5, rubric: [{ ...mcq.rubric[0]!, maxPoints: 5 }] };
+    mockAssessment([oversized, oversized]);
+    const generated = await generate(post({ ...baseRequest, mode: "educator" }));
+    expect(generated.status).toBe(200);
+    const { assessment } = await generated.json();
+    expect(assessment.totalMarks).toBe(8);
+    expect(assessment.questions[0]).toMatchObject({ maxMarks: 4, rubric: [{ maxPoints: 4 }] });
+  });
+
+  it("allocates a reduced edit across all criteria without exceeding the new marks", () => {
+    const rubric = [5, 4, 3, 2, 1].map((maxPoints, index) => ({
+      criterion: `Criterion ${index + 1}`, description: "Synthetic criterion", maxPoints,
+    }));
+    const edited = matchRubricToQuestionMarks({ maxMarks: 1, rubric });
+    expect(edited.rubric.map(row => row.criterion)).toEqual(rubric.map(row => row.criterion));
+    expect(edited.rubric.map(row => row.maxPoints)).toEqual([0.33, 0.27, 0.2, 0.13, 0.07]);
+    expect(edited.rubric.reduce((sum, row) => sum + row.maxPoints, 0)).toBeCloseTo(1, 12);
+    expect(matchRubricToQuestionMarks(edited)).toBe(edited);
+    expect(rubric[0]?.maxPoints).toBe(5);
+  });
+
+  it("shuffles regenerated items and preserves their ID and assigned marks", async () => {
     stubs.generateContent.mockResolvedValueOnce({ text: JSON.stringify(mcq) });
     const { question } = await regenerateSingleQuestionWithGemini({
-      subject: "Science", academicLevel: "Grade 5", materialSummary: "Inner planets.", currentQuestion: mcq,
+      subject: "Science", academicLevel: "Grade 5", materialSummary: "Inner planets.",
+      currentQuestion: { ...mcq, maxMarks: 7 },
     });
     expect(question.id).toBe(mcq.id);
+    expect(question.maxMarks).toBe(7);
+    expect(question.rubric.reduce((sum, row) => sum + row.maxPoints, 0)).toBe(7);
     expect(question.options).toEqual(["Venus", "Earth", "Mars", "Mercury"]);
     expect(question.correctAnswer).toBe("Mercury");
     expect(getMcqAnswerDisplay(question.options, question.correctAnswer).label).toBe("D. Mercury");

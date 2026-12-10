@@ -3,7 +3,8 @@ import "server-only";
 const previewHost = "unitest-20-git-release-20-rc1-ajiteshkumara.vercel.app";
 const previewDatabaseHost = "ep-empty-cloud-biuomdjj-pooler.c-5.ap-southeast-1.aws.neon.tech";
 const productionProject = "prj_rveJhC9O7VnzLPNDCYBsmMfMfxNQ";
-const vercelHostname = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.vercel\.app$/;
+const productionHost = "unitest-ai.vercel.app";
+const legacyProductionAlias = "unitest-20.vercel.app";
 const productionDatabaseHost = "ep-soft-rice-bicqzcm3-pooler.c-5.ap-southeast-1.aws.neon.tech";
 
 export type HostedExamEnvironment = "preview" | "production";
@@ -40,27 +41,6 @@ export function hostedExamConfig(
   url: string, env = process.env,
 ): { environment: HostedExamEnvironment; admissionOpen: boolean; maxActive: number } | null {
   const environment = env.VERCEL_ENV;
-  if (environment === "production" && env.UNITEST_HOSTED_EXAMS_ADMISSION_OPEN !== "1" && URL.canParse(url)) {
-    const request = new URL(url);
-    if (request.pathname === "/api/exams/student/assignments") {
-      console.info("unitest-production-gate", {
-        platform: env.VERCEL === "1" && !env.K_SERVICE,
-        providers: env.DB_PROVIDER === "postgres" && env.AUTH_PROVIDER === "server",
-        master: env.UNITEST_HOSTED_EXAMS_ENABLED === "1",
-        allowed: env.UNITEST_PRODUCTION_EXAMS_ALLOWED === "1",
-        project: env.VERCEL_PROJECT_ID === productionProject,
-        branch: env.VERCEL_GIT_COMMIT_REF === "main",
-        selectedHost: env.VERCEL_PROJECT_PRODUCTION_URL?.toLowerCase() === "unitest-20.vercel.app" ? "short-alias" :
-          env.VERCEL_PROJECT_PRODUCTION_URL?.toLowerCase() === "unitest-ai.vercel.app" ? "canonical" : "other",
-        canonical: env.APP_BASE_URL === "https://unitest-ai.vercel.app",
-        requestOrigin: request.origin === "https://unitest-ai.vercel.app",
-        application: isHostedExamDatabase(env.DATABASE_URL, "production", "application"),
-        worker: isHostedExamDatabase(env.UNITEST_EXAM_WORKER_DATABASE_URL, "production", "worker"),
-        cap: (env.UNITEST_HOSTED_EXAMS_MAX_ACTIVE ?? "1") === "1",
-        writtenOff: env.UNITEST_HOSTED_EXAM_AI_GRADING !== "1",
-      });
-    }
-  }
   if (env.VERCEL !== "1" || env.K_SERVICE || (environment !== "preview" && environment !== "production") ||
       env.DB_PROVIDER !== "postgres" || env.AUTH_PROVIDER !== "server" || env.UNITEST_HOSTED_EXAMS_ENABLED !== "1") return null;
 
@@ -71,9 +51,10 @@ export function hostedExamConfig(
         !productionUrl || productionUrl === previewHost) return null;
   } else {
     if (env.VERCEL_GIT_COMMIT_REF !== "main" || env.VERCEL_PROJECT_ID !== productionProject ||
-        !productionUrl || !vercelHostname.test(productionUrl) || productionUrl === previewHost ||
+        (productionUrl !== productionHost && productionUrl !== legacyProductionAlias) ||
         env.UNITEST_PRODUCTION_EXAMS_ALLOWED !== "1") return null;
-    host = productionUrl;
+    // Vercel can report the shorter Production alias. The exam origin is pinned separately.
+    host = productionHost;
   }
 
   const canonical = `https://${host}`;

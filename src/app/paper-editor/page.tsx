@@ -26,6 +26,7 @@ import { useToast } from "@/components/providers/ToastProvider";
 import { useWorkspace } from "@/components/providers/WorkspaceProvider";
 import { validateEditedMcq } from "@/lib/evaluation/mcq";
 import { formatMcqOption, getMcqAnswerDisplay } from "@/lib/evaluation/mcq-display";
+import { matchRubricToQuestionMarks } from "@/lib/evaluation/rubric-marks";
 import {
   BloomBadge,
   Button,
@@ -73,7 +74,7 @@ export default function PaperEditorPage() {
     const saved = paperEditDrafts[currentPaper.id];
     if (saved && !editingQuestionId) {
       setEditingQuestionId(saved.editingQuestionId);
-      setEditDraft(saved.editDraft);
+      setEditDraft(matchRubricToQuestionMarks(saved.editDraft));
     }
   }, [currentPaper, paperEditDrafts, editingQuestionId]);
 
@@ -124,32 +125,7 @@ export default function PaperEditorPage() {
    */
   const handleMaxMarksChange = (nextMarks: number) => {
     if (!editDraft) return;
-    const currentRubric = editDraft.rubric ?? [];
-    let nextRubric = currentRubric;
-
-    if (currentRubric.length === 1 && currentRubric[0]) {
-      nextRubric = [{ ...currentRubric[0], maxPoints: nextMarks }];
-    } else if (currentRubric.length > 1) {
-      const oldSum = currentRubric.reduce((s, r) => s + r.maxPoints, 0);
-      if (oldSum > 0) {
-        const factor = nextMarks / oldSum;
-        let running = 0;
-        nextRubric = currentRubric.map((r, i) => {
-          if (i === currentRubric.length - 1) {
-            const remainder = Math.max(0.5, Number((nextMarks - running).toFixed(1)));
-            return { ...r, maxPoints: remainder };
-          }
-          const scaled = Math.max(0.5, Number((r.maxPoints * factor).toFixed(1)));
-          running += scaled;
-          return { ...r, maxPoints: scaled };
-        });
-      }
-    }
-
-    updateDraftState(
-      { ...editDraft, maxMarks: nextMarks, rubric: nextRubric },
-      editDraft.id
-    );
+    updateDraftState(matchRubricToQuestionMarks({ ...editDraft, maxMarks: nextMarks }), editDraft.id);
   };
 
   const recalculateAndSave = (questions: Question[], extra?: Partial<Assessment>) => {
@@ -188,11 +164,11 @@ export default function PaperEditorPage() {
       setError("Maximum marks must be between 1 and 50.");
       return;
     }
-    let savedQuestion = editDraft;
+    let savedQuestion = matchRubricToQuestionMarks(editDraft);
     if (editDraft.type === "mcq") {
       const original = currentPaper.questions.find(q => q.id === editDraft.id);
       if (!original) return;
-      const validated = validateEditedMcq(original, editDraft);
+      const validated = validateEditedMcq(original, savedQuestion);
       if ("error" in validated) {
         setError(validated.error);
         return;
@@ -750,7 +726,7 @@ export default function PaperEditorPage() {
                         </button>
                         <button
                           type="button"
-                          onClick={() => updateDraftState({ ...q }, q.id)}
+                          onClick={() => updateDraftState(matchRubricToQuestionMarks(q), q.id)}
                           className="rounded p-1.5 text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800"
                           title="Edit question, marks & rubric"
                         >

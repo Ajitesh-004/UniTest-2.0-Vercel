@@ -113,7 +113,18 @@ describe("hosted examination gates", () => {
     expect(examPublicationEnabled(newOrigin, { ...production, APP_BASE_URL: newOrigin })).toBe(false);
     expect(examPublicationEnabled(newOrigin, {
       ...production, APP_BASE_URL: newOrigin, VERCEL_PROJECT_PRODUCTION_URL: newHost,
-    })).toBe(true);
+    })).toBe(false);
+  });
+
+  it("accepts Vercel's shorter system alias only with the exact canonical Production request and setting", () => {
+    const legacyHost = "unitest-20.vercel.app";
+    const legacyOrigin = `https://${legacyHost}`;
+    const bound = { ...production, VERCEL_PROJECT_PRODUCTION_URL: legacyHost };
+    expect(hostedExamConfig(`${productionOrigin}/api/exams/student/assignments`, bound))
+      .toEqual({ environment: "production", admissionOpen: false, maxActive: 1 });
+    expect(hostedExamConfig(legacyOrigin, bound)).toBeNull();
+    expect(hostedExamConfig(legacyOrigin, { ...bound, APP_BASE_URL: legacyOrigin })).toBeNull();
+    expect(hostedExamConfig(productionOrigin, { ...bound, VERCEL_PROJECT_ID: "prj_other" })).toBeNull();
   });
 
   it.each([
