@@ -7,6 +7,7 @@ import remarkMath from "remark-math";
 import rehypeKatex from "rehype-katex";
 import { Check, Copy } from "lucide-react";
 import { cn } from "@/lib/utils";
+import { inertMath } from "./inert-math";
 
 /**
  * Normalizes LaTeX delimiters (`\[...\]` -> `$$...$$` and `\(...\)` -> `$...$`)
@@ -145,7 +146,7 @@ export function MarkdownRenderer({
     >
       <ReactMarkdown
         remarkPlugins={[remarkGfm, remarkMath]}
-        rehypePlugins={[[rehypeKatex, { trust: false }]]}
+        rehypePlugins={[[rehypeKatex, { trust: false }], inertMath]}
         skipHtml
         urlTransform={(url) => {
           const safe = defaultUrlTransform(url);

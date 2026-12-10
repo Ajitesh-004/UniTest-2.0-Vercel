@@ -260,6 +260,21 @@ export class PostgresDatabaseAdapter implements DatabaseAdapter {
     return res.rows[0]?.data ?? null;
   }
 
+  async recordLaunchEligibility(uid: string, policyVersion: string): Promise<UserProfile | null> {
+    await this.ensureSchema();
+    const result = await this.query<{ data: UserProfile }>(
+      `UPDATE users SET data = CASE WHEN data #>> '{launchEligibility,policyVersion}' = $2
+           AND data #>> '{launchEligibility,adultConfirmed}' = 'true' THEN data
+         ELSE data || jsonb_build_object('launchEligibility', jsonb_build_object(
+           'adultConfirmed', true, 'policyVersion', $2::text, 'acceptedAt', $3::text), 'updatedAt', $3::text) END,
+         updated_at = CASE WHEN data #>> '{launchEligibility,policyVersion}' = $2
+           AND data #>> '{launchEligibility,adultConfirmed}' = 'true' THEN updated_at ELSE $3::timestamptz END
+       WHERE uid = $1 AND email_verified RETURNING data`,
+      [uid, policyVersion, new Date().toISOString()],
+    );
+    return result.rows[0]?.data ?? null;
+  }
+
   async saveUser(user: UserProfile): Promise<void> {
     await this.ensureSchema();
     const normalizedEmail = user.email.trim().toLowerCase();
@@ -278,7 +293,9 @@ export class PostgresDatabaseAdapter implements DatabaseAdapter {
            email_verified = EXCLUDED.email_verified,
            teacher_verified = EXCLUDED.teacher_verified,
            share_progress = EXCLUDED.share_progress,
-           data = EXCLUDED.data,
+           data = CASE WHEN users.data ? 'launchEligibility'
+             THEN jsonb_set(EXCLUDED.data, '{launchEligibility}', users.data->'launchEligibility')
+             ELSE EXCLUDED.data END,
            updated_at = EXCLUDED.updated_at`,
         [
           normalized.uid,

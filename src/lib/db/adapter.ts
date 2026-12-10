@@ -162,6 +162,7 @@ export interface DatabaseAdapter {
   getUserById(uid: string): Promise<UserProfile | null>;
   getUserByEmail(email: string): Promise<UserProfile | null>;
   saveUser(user: UserProfile): Promise<void>;
+  recordLaunchEligibility(uid: string, policyVersion: string): Promise<UserProfile | null>;
 
   getCredentialByEmail(email: string): Promise<StoredAuthCredential | null>;
   getCredentialByUid(uid: string): Promise<StoredAuthCredential | null>;
@@ -435,9 +436,22 @@ class LocalFileDatabaseAdapter implements DatabaseAdapter {
   async saveUser(user: UserProfile): Promise<void> {
     const db = this.readDb();
     const norm = user.email.trim().toLowerCase();
-    db.users[user.uid] = { ...user, email: norm };
+    const launchEligibility = db.users[user.uid]?.launchEligibility;
+    db.users[user.uid] = { ...user, email: norm, ...(launchEligibility && { launchEligibility }) };
     this.emailToUid.set(norm, user.uid);
     this.writeDb(db);
+  }
+
+  async recordLaunchEligibility(uid: string, policyVersion: string): Promise<UserProfile | null> {
+    const db = this.readDb();
+    const user = db.users[uid];
+    if (!user?.emailVerified) return null;
+    if (user.launchEligibility?.policyVersion === policyVersion) return user;
+    const updatedAt = new Date().toISOString();
+    const updated: UserProfile = { ...user, updatedAt, launchEligibility: { adultConfirmed: true, policyVersion, acceptedAt: updatedAt } };
+    db.users[uid] = updated;
+    this.writeDb(db);
+    return updated;
   }
 
   async getCredentialByEmail(email: string): Promise<StoredAuthCredential | null> {

@@ -39,6 +39,28 @@ import { workspaceRepository } from "@/lib/storage/repository";
 import type { Assessment, AssessmentResult } from "@/lib/schemas";
 import { POST as signupRoute } from "@/app/api/auth/signup/route";
 import { launchPolicyVersion } from "@/lib/launch-policy";
+import { renderToStaticMarkup } from "react-dom/server";
+import { createElement } from "react";
+import { MarkdownRenderer } from "@/components/tutor/MarkdownRenderer";
+import { inertMath } from "@/components/tutor/inert-math";
+import type { Root } from "hast";
+
+it("preserves inline and display math while removing URL-capable math output", () => {
+  const html = renderToStaticMarkup(createElement(MarkdownRenderer, { content: "Inline $x^2$\n\n$$\n\\frac{1}{2}\n$$\n\n[Reference](https://example.invalid/)" }));
+  expect(html).toContain('class="katex-display"');
+  expect(html).toContain("<math");
+  expect(html).toContain('href="https://example.invalid/"');
+
+  const tree: Root = { type: "root", children: [{
+    type: "element", tagName: "span", properties: { className: ["katex"] }, children: [
+      { type: "element", tagName: "a", properties: { href: "https://example.invalid/", style: "height:1em" }, children: [] },
+      { type: "element", tagName: "image", properties: { href: "https://example.invalid/" }, children: [] },
+    ],
+  }] };
+  inertMath()(tree);
+  expect(tree.children[0]).toMatchObject({ children: [{ tagName: "span", properties: { style: "height:1em" } }] });
+  expect(JSON.stringify(tree)).not.toContain("https://");
+});
 
 const tmpDbDir = fs.mkdtempSync(path.join(os.tmpdir(), "unitest-m3-test-"));
 const testDbFile = path.join(tmpDbDir, "test-db.json");
@@ -195,6 +217,20 @@ function makeResult(
 }
 
 describe("Milestone 3 — Authentication, Cryptographic Password Hashing & Sessions", () => {
+  it("records an existing verified account acknowledgment without changing its identity or credentials", async () => {
+    const account = await registerUserAccount({ fullName: "Existing adult fixture", email: "renew-launch@example.invalid", password: "FixtureAdult123", role: "teacher" });
+    const db = getDatabaseAdapter();
+    expect(await db.recordLaunchEligibility(account.user.uid, launchPolicyVersion)).toBeNull();
+    await db.saveUser({ ...account.user, emailVerified: true });
+    const before = await db.getUserById(account.user.uid);
+    const credential = await db.getCredentialByUid(account.user.uid);
+    const acknowledged = await db.recordLaunchEligibility(account.user.uid, launchPolicyVersion);
+    expect(acknowledged).toMatchObject({ uid: account.user.uid, role: "teacher", emailVerified: true, launchEligibility: { adultConfirmed: true, policyVersion: launchPolicyVersion } });
+    expect(await db.recordLaunchEligibility(account.user.uid, launchPolicyVersion)).toEqual(acknowledged);
+    await db.saveUser({ ...before!, fullName: "Renamed fixture" });
+    expect((await db.getUserById(account.user.uid))?.launchEligibility).toEqual(acknowledged?.launchEligibility);
+    expect(await db.getCredentialByUid(account.user.uid)).toEqual(credential);
+  });
   it("requires current adult signup acknowledgment and keeps legacy sessions out of public Production", async () => {
     const origin = "http://localhost:3000";
     vi.stubEnv("APP_BASE_URL", origin);

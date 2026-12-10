@@ -3,7 +3,8 @@ import { AuthError, requireVerifiedUser } from "@/lib/auth/service";
 import { getDatabaseAdapter } from "@/lib/db/adapter";
 import { PostgresDatabaseAdapter } from "@/lib/db/postgres-adapter";
 import { hostedExamConfig, isHostedExamDatabase } from "@/lib/exams/hosted-config";
-import { allowedGeminiKey } from "@/lib/gemini/access";
+import { allowedGeminiKey, hasDirectGeminiIdentifier, requireProtectedGeminiActor } from "@/lib/gemini/access";
+import { launchPolicyVersion } from "@/lib/launch-policy";
 import { examPublicationEnabled } from "@/lib/exams/publication-gate";
 import { hostedWrittenGradingEnabled, runHostedExamTick, verifyHostedExamWorkerTarget } from "@/lib/exams/hosted-coordinator";
 import { enforceDistributedRateLimit } from "@/lib/security";
@@ -79,6 +80,20 @@ describe("hosted examination gates", () => {
     expect(allowedGeminiKey(synthetic)).toBe(env.GEMINI_API_KEY);
     expect(allowedGeminiKey({ ...synthetic, UNITEST_PUBLIC_ACCESS: "1" })).toBeUndefined();
     expect(hostedWrittenGradingEnabled(synthetic)).toBe(false);
+  });
+
+  it("restricts protected synthetic AI to an acknowledged account on the canonical origin in India", () => {
+    const env = { ...production, UNITEST_PRODUCTION_GEMINI_SYNTHETIC: "1", GEMINI_API_KEY: "fixture-only-placeholder", UNITEST_PRODUCTION_GEMINI_TEST_UIDS: "fixture-allowed" };
+    const user = { uid: "fixture-allowed", emailVerified: true, launchEligibility: { adultConfirmed: true, policyVersion: launchPolicyVersion } } as Awaited<ReturnType<typeof requireVerifiedUser>>;
+    const from = (country: string, target = productionOrigin) => new Request(target, { headers: { "x-vercel-ip-country": country } });
+    expect(() => requireProtectedGeminiActor(from("IN"), user, env)).not.toThrow();
+    expect(() => requireProtectedGeminiActor(from("FR"), user, env)).toThrow();
+    expect(() => requireProtectedGeminiActor(new Request(productionOrigin), user, env)).toThrow();
+    expect(() => requireProtectedGeminiActor(from("IN", origin), user, env)).toThrow();
+    expect(() => requireProtectedGeminiActor(from("IN"), { ...user, uid: "fixture-other" }, env)).toThrow();
+    expect(() => requireProtectedGeminiActor(from("IN"), { ...user, launchEligibility: undefined }, env)).toThrow();
+    expect(hasDirectGeminiIdentifier("Use example@example.invalid or https://docs.google.com/document/fixture")).toBe(true);
+    expect(hasDirectGeminiIdentifier("Explain BFS and DFS for Grade 5.")).toBe(false);
   });
   it("opens only the bound Preview and defaults admissions closed with a cap of ten", () => {
     expect(hostedExamConfig(origin, preview)).toEqual({ environment: "preview", admissionOpen: false, maxActive: 10 });

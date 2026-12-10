@@ -2,8 +2,9 @@ import { NextResponse } from "next/server";
 import { ZodError } from "zod";
 import { RATE_LIMIT_CONFIG } from "@/config";
 import { AuthError, requireVerifiedUser } from "@/lib/auth/service";
+import { requireProtectedGeminiActor } from "@/lib/gemini/access";
 import { DatabaseConfigError } from "@/lib/db/adapter";
-import { GeminiConfigError, GeminiServiceError } from "@/lib/gemini/client";
+import { ClientValidationError, GeminiConfigError, GeminiServiceError } from "@/lib/gemini/client";
 import { streamContextualTutorReply } from "@/lib/gemini/tutor";
 import { createGeminiRouteDeadline } from "@/lib/gemini/reliability";
 import { TutorRequestSchema } from "@/lib/schemas";
@@ -23,6 +24,7 @@ export async function POST(request: Request) {
   try {
     verifyCsrfOrigin(request);
     const user = await requireVerifiedUser(["student"]);
+    requireProtectedGeminiActor(request, user);
     const rate = await enforceDistributedRateLimit(
       `ai_tutor:${user.uid}`,
       RATE_LIMIT_CONFIG.aiTutorPerMinute
@@ -75,7 +77,7 @@ export async function POST(request: Request) {
         { status: 400 }
       );
     }
-    if (err instanceof GeminiConfigError) {
+    if (err instanceof ClientValidationError || err instanceof GeminiConfigError) {
       return NextResponse.json({ error: err.message }, { status: err.statusCode });
     }
     if (err instanceof GeminiServiceError) {

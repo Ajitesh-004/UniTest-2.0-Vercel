@@ -4,7 +4,7 @@ import type { ZodType } from "zod";
 import { GEMINI_CONFIG } from "@/config";
 import { logger } from "@/lib/logger";
 import { createId } from "@/lib/utils";
-import { allowedGeminiKey } from "./access";
+import { allowedGeminiKey, hasDirectGeminiIdentifier } from "./access";
 import { GeminiResponseError, runGeminiOperation, throwIfGeminiCancelled } from "./reliability";
 
 export { GeminiServiceError } from "./reliability";
@@ -34,6 +34,12 @@ export class GeminiConfigError extends Error {
   constructor(message: string) {
     super(message);
     this.name = "GeminiConfigError";
+  }
+}
+
+export function validateGeminiText(text: string) {
+  if (process.env.VERCEL_ENV === "production" && hasDirectGeminiIdentifier(text)) {
+    throw new ClientValidationError("Remove email addresses, private document links, and credentials before using AI.");
   }
 }
 
@@ -83,6 +89,7 @@ export async function generateStructuredWithRetry<T>(
   options: StructuredGeminiOptions<T>
 ): Promise<{ data: T; modelUsed: string }> {
   throwIfGeminiCancelled(options.signal, options.deadlineAt);
+  for (const part of options.parts) if (part.text) validateGeminiText(part.text);
   const client = getGeminiClient();
   const requestId = createId("req");
   const preferredModel =

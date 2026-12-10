@@ -2,7 +2,7 @@ import "server-only";
 import { Type, type Schema } from "@google/genai";
 import { z } from "zod";
 import { GEMINI_CONFIG } from "@/config";
-import { generateStructuredWithRetry, getGeminiClient } from "@/lib/gemini/client";
+import { generateStructuredWithRetry, getGeminiClient, validateGeminiText } from "@/lib/gemini/client";
 import { GeminiResponseError, GeminiServiceError, runGeminiOperation, throwIfGeminiCancelled } from "./reliability";
 import { logger } from "@/lib/logger";
 import { sanitizeUserText } from "@/lib/security";
@@ -277,6 +277,7 @@ export async function streamContextualTutorReply(
   throwIfGeminiCancelled(callerSignal, deadlineAt);
   const client = customInvoker ? null : getGeminiClient();
   const { systemInstruction, fullPrompt, hasMaterial } = buildTutorPrompts(request);
+  validateGeminiText(fullPrompt);
   const encoder = new TextEncoder();
   const requestId = createId("stream");
   const operation = `tutor.stream.${request.intent}`;

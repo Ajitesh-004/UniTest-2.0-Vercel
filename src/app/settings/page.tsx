@@ -35,7 +35,7 @@ import { useToast } from "@/components/providers/ToastProvider";
 import { useWorkspace } from "@/components/providers/WorkspaceProvider";
 import { PwaInstallAction } from "@/components/pwa/PwaProvider";
 import { Button, Card } from "@/components/ui/Primitives";
-import { operatorEmail } from "@/lib/launch-policy";
+import { launchPolicyVersion, operatorEmail } from "@/lib/launch-policy";
 import { cn } from "@/lib/utils";
 
 const FAQ_ITEMS = [
@@ -63,7 +63,11 @@ export default function SettingsPage() {
   const router = useRouter();
   const { toast } = useToast();
   const { preference, setTheme } = useTheme();
-  const { user, logout } = useAuth();
+  const { user, logout, refreshUser } = useAuth();
+  const [confirmAdult, setConfirmAdult] = useState(false);
+  const [acceptPolicies, setAcceptPolicies] = useState(false);
+  const [savingEligibility, setSavingEligibility] = useState(false);
+  const [eligibilityError, setEligibilityError] = useState("");
   const { clearLocalWorkspace } = useWorkspace();
 
   // Password update state
@@ -440,6 +444,42 @@ export default function SettingsPage() {
           </p>
 
           <div className="mt-4 space-y-4">
+            {user && (
+              <div className="space-y-2 text-sm text-slate-700 dark:text-slate-300">
+                {user.launchEligibility?.policyVersion === launchPolicyVersion ? (
+                  <p>Your adult eligibility and policy acknowledgment are recorded.</p>
+                ) : !user.emailVerified ? <p>Verify your email to record your adult eligibility and policy acknowledgment.</p> : (
+                  <>
+                    <label className="flex items-start gap-2">
+                      <input type="checkbox" className="mt-1" checked={confirmAdult} onChange={event => setConfirmAdult(event.target.checked)} />
+                      <span>I confirm that I am at least 18 years old.</span>
+                    </label>
+                    <label className="flex items-start gap-2">
+                      <input type="checkbox" className="mt-1" checked={acceptPolicies} onChange={event => setAcceptPolicies(event.target.checked)} />
+                      <span>I agree to the <Link href="/terms" className="underline">Terms of Use</Link> and acknowledge the <Link href="/privacy" className="underline">Privacy Policy</Link>.</span>
+                    </label>
+                    <Button type="button" size="sm" disabled={!confirmAdult || !acceptPolicies || savingEligibility} onClick={async () => {
+                      setSavingEligibility(true);
+                      setEligibilityError("");
+                      try {
+                        const response = await fetch("/api/auth/eligibility", {
+                          method: "POST", headers: { "Content-Type": "application/json" },
+                          body: JSON.stringify({ adultConfirmed: confirmAdult, acceptedPolicyVersion: launchPolicyVersion }),
+                        });
+                        if (!response.ok) throw new Error((await response.json()).error);
+                        const updated = await refreshUser();
+                        if (updated?.launchEligibility?.policyVersion !== launchPolicyVersion) throw new Error("Acknowledgment saved. Reload Settings to confirm it.");
+                      } catch (error) {
+                        setEligibilityError(error instanceof Error ? error.message : "Could not save your acknowledgment.");
+                      } finally {
+                        setSavingEligibility(false);
+                      }
+                    }}>Save acknowledgment</Button>
+                    {eligibilityError && <p role="alert" className="text-rose-700 dark:text-rose-300">{eligibilityError}</p>}
+                  </>
+                )}
+              </div>
+            )}
             <div className="rounded-xl border border-slate-200 bg-white p-4 text-xs leading-relaxed text-slate-600 dark:border-slate-800 dark:bg-slate-950/60 dark:text-slate-400">
               {user?.role === "teacher" ? (
                 <p>

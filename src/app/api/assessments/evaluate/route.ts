@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { ZodError } from "zod";
 import { RATE_LIMIT_CONFIG } from "@/config";
 import { AuthError, requireVerifiedUser } from "@/lib/auth/service";
+import { requireProtectedGeminiActor } from "@/lib/gemini/access";
 import { readOwnedGradingVault } from "@/lib/assessments/grading-vault";
 import { DatabaseConfigError, EvaluationAlreadySavedError } from "@/lib/db/adapter";
 import {
@@ -48,6 +49,7 @@ export async function POST(request: Request) {
     verifyCsrfOrigin(request);
     // Require authenticated AND email-verified user BEFORE evaluating or calling Gemini
     const user = await requireVerifiedUser();
+    requireProtectedGeminiActor(request, user);
     const workspaceId = `user:${user.uid}`;
     const rate = await enforceDistributedRateLimit(
       `ai_eval:${user.uid}`,
